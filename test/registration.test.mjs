@@ -142,5 +142,7 @@ test("mining Agent acknowledges an invalid command without starting exploration"
     new Promise((_, reject) => setTimeout(() => reject(new Error(`acknowledgement timed out: ${stderr}`)), 5000)),
   ]);
   assert.match(ackBody.summary, /未启动探测或建单/);
-  assert.ok(requests.some(({url}) => url === "/-/agent-services/instances/register"));
+  const register = requests.find(({url}) => url === "/-/agent-services/instances/register");
+  assert.equal(register?.body?.task_contract, "agent-task/v1");
+  assert.equal(register?.body?.execution_mode, "one-shot");
 });

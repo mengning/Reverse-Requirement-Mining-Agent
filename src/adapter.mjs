@@ -35,7 +35,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
     setTimeout(() => process.exit(1), 45000).unref();
   };
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop);
-  await runDevstarAgent({taskContract: 'agent-task/v1', executionMode: 'one-shot', signal: controller.signal, handleEvent: createAdapter({
+  await runDevstarAgent({signal: controller.signal, handleEvent: createAdapter({
     catalog, pipeline: runOfficialPipeline, postResult, signal: controller.signal,
-  })}, env);
+  })}, {...env, DEVSTAR_TASK_CONTRACT: 'agent-task/v1', DEVSTAR_EXECUTION_MODE: 'one-shot'});
 }
