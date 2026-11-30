@@ -22,6 +22,41 @@ const env = {
   GITHUB_TOKEN: 'unrelated-token', OPENJIUWEN_MODEL: 'fixture-model',
 };
 
+test('unified task supports ChatBot, Planner, and direct mentions without legacy routing fields', async () => {
+  const gron = 'tomnomnom__gron.88a6234';
+  const sample = `用 ProgramBench 官方 gron 样例（${gron}）挖掘需求`;
+  const delivery = 'unified-mining-test';
+  let runs = 0;
+  let reads = 0;
+  const handle = createHandler({catalog: [gron], readIssue: async () => {
+    reads++;
+    return {number: 4, title: sample, body: sample};
+  }, pipeline: async (id, _, repo, opts) => {
+    assert.equal(id, gron);
+    assert.equal(repo, repository);
+    runs++;
+    return opts.resultOnly ? {report: {body: 'Observed exit 0'}}
+      : {number: 7, issue_url: `${origin}/${repository}/issues/7`};
+  }});
+  const options = {...env, MINING_AGENT_STATE_DIR: os.tmpdir()};
+  const work = (source, instruction, sourceEvent, issue) => ({...event, delivery_id: delivery,
+    body: {source, ...(source === 'chatbot_tool' ? {chat_run_id: 'chat', user_input: `${sample}。只返回结果，不创建工单。`} : {issue}),
+      task: {version: 'agent-task/v1', id: delivery, instruction,
+        source: {type: issue ? 'issue' : 'manual', source_event: sourceEvent, issue}}}});
+  const chat = work('chatbot_tool', 'Explore the requested benchmark sample.', 'chatbot_tool');
+  assert.deepEqual((await handle(chat, options)).result, {status: 'completed', report: 'Observed exit 0'});
+  assert.equal(reads, 0);
+  for (const [source, instruction] of [['agent_command', sample], ['issue_comment', '你来决定']]) {
+    const issueEvent = work(source, instruction, 'issue_comment', {number: 4});
+    assert.equal((await handle(issueEvent, options)).result.issue_number, 7);
+  }
+  const stale = work('agent_command', sample, 'issue_comment', {number: 4});
+  stale.body.issue = {number: 8};
+  assert.equal((await handle(stale, options)).status, 'input_required');
+  assert.equal(reads, 2);
+  assert.equal(runs, 3);
+});
+
 test('teacher short input selects the official sample and explicit report-only mode never posts an Issue', async t => {
   const state = await mkdtemp(path.join(os.tmpdir(), 'requirements-report-only-'));
   t.after(() => rm(state, {recursive: true, force: true}));
