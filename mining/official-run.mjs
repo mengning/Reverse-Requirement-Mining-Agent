@@ -46,7 +46,7 @@ export async function runOfficialPipeline(instance,output,repository,{
     if(!manifest) {
       if(recoverIncomplete) await preserveIncompleteAttempt(output);
       signal?.throwIfAborted();
-      await run(instance,output,env,{signal});
+      await run(instance,output,{...env,MINING_OFFICIAL_RESULT_ONLY:resultOnly ? '1' : '0'},{signal});
       signal?.throwIfAborted();
       const issue=JSON.parse(await readFile(path.join(output,'issue.json'),'utf8'));
       manifest={instance,repository,url:config.url,issue_sha256:hash(issue),...(resultOnly ? {result_only:true} : {})};

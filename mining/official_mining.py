@@ -105,7 +105,7 @@ def preserve_trajectory(instance, output, env):
         target.write(data)
 
 
-def issue_from_result(instance, directory, *, executable="executable", source_label="ProgramBench"):
+def issue_from_result(instance, directory, *, executable="executable", source_label="ProgramBench", result_only=False):
     folder = Path(directory) / instance
     trajectory = json.loads((folder / f"{instance}.traj.json").read_text(encoding="utf-8"))
     info = trajectory.get("info", {})
@@ -140,8 +140,10 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
         report = report_file.read(MAX_REPORT_BYTES + 1).decode("utf-8").strip()
     if not report or len(report.encode("utf-8")) > MAX_REPORT_BYTES:
         raise ValueError("需求报告为空或过大")
-    introduction = (
+    handoff = "" if result_only else (
         "请依据以下文档和黑盒观察，对照仓库已有规格评审需求，整理候选规格并提交评审 PR；未验证的边界保留为开放问题。\n\n"
+    )
+    introduction = handoff + (
         f"参考程序：{source_label} `{instance}`。以下是模型对本次有限探索的归纳，"
         "不是官方标准答案，也不代表全部需求；未观察到的行为应保留为待验证。\n\n"
         f"## 候选需求与边界\n\n{report}\n\n"
@@ -174,7 +176,7 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
 
 
 def prepare_issue(instance, output, reference, image_id, runner_version, *, restored=False):
-    issue = issue_from_result(instance, output)
+    issue = issue_from_result(instance, output, result_only=os.environ.get("MINING_OFFICIAL_RESULT_ONLY") == "1")
     preserve_trajectory(instance, output, os.environ)
     provenance = {"instance": instance, "image_reference": reference, "image_id": image_id,
                   "mini_swe_agent_version": runner_version, "restored_from_completed_trajectory": restored}
