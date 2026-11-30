@@ -35,6 +35,29 @@ function authorizesSourceClosure(source) {
   return /^(?:本单|本工单)(?:仅用于|只用于)需求挖掘[。；;]\s*(?:需求工单|新需求工单)(?:创建|发布|交付)后关闭本(?:工)?单[。！!]?$/mu.test(source.body);
 }
 
+function lookupInstruction(instruction, supplemental, known, aliases, name) {
+  if (instruction.length > 8000) return {};
+  const ids = new Set([instruction, ...supplemental].flatMap(text =>
+    [...String(text ?? '').matchAll(instructionInstance)].map(match => match[0])));
+  if (ids.size) {
+    const [instance] = ids;
+    return ids.size === 1 && known.has(instance) && (!name || aliases.get(name.toLowerCase())?.includes(instance)) ? {instance} : {};
+  }
+  const context = [instruction, ...supplemental].filter(Boolean).join('\n');
+  const mentions = [...context.matchAll(benchmarkName)];
+  if (mentions.some(m => alternativeName.test(context.slice(m.index + m[0].length)))) return {};
+  const names = new Set(mentions.map(m => m[1].toLowerCase().replace(/\.$/, '')));
+  if (names.size > 1 || (name && names.size && !names.has(name.toLowerCase()))) return {};
+  if (!name) [name] = names;
+  return lookupName(name, aliases);
+}
+
+function lookupName(name, aliases) {
+  if (!name || !programName.test(name)) return {};
+  const matches = aliases.get(name.toLowerCase()) ?? [];
+  return matches.length === 1 ? {instance: matches[0]} : {name, matches};
+}
+
 function lookupInstance(body, known, aliases, source) {
   const manual = isManualIssueDelegation(body);
   const original = String(body.command ?? '').trim();
@@ -51,30 +74,14 @@ function lookupInstance(body, known, aliases, source) {
     name = parts[1];
   } else {
     // Runtime may append the separate Planner instruction to the verb before invoking us.
-    if (instruction.length > 8000) return {};
     if (command !== '/mine' && command !== `/mine ${instruction}`) {
       if (!isChatDelegation(body) || parts.length !== 2) return {};
       if (instancePattern.test(parts[1])) return known.has(parts[1]) ? {instance: parts[1]} : {};
       name = parts[1];
     }
-    const ids = new Set([
-      ...instruction.matchAll(instructionInstance),
-      ...String(body.user_input ?? '').matchAll(instructionInstance),
-      ...String(source?.title ?? '').matchAll(instructionInstance),
-    ].map(match => match[0]));
-    if (ids.size) {
-      const [instance] = ids;
-      return ids.size === 1 && known.has(instance) && (!name || aliases.get(name.toLowerCase())?.includes(instance)) ? {instance} : {};
-    }
-    const mentions = [...instruction.matchAll(benchmarkName)];
-    if (mentions.some(m => alternativeName.test(instruction.slice(m.index + m[0].length)))) return {};
-    const names = new Set(mentions.map(m => m[1].toLowerCase().replace(/\.$/, '')));
-    if (names.size > 1 || (name && names.size && !names.has(name.toLowerCase()))) return {};
-    if (!name) [name] = names;
+    return lookupInstruction(instruction, [body.user_input, source?.title], known, aliases, name);
   }
-  if (!name || !programName.test(name)) return {};
-  const matches = aliases.get(name.toLowerCase()) ?? [];
-  return matches.length === 1 ? {instance: matches[0]} : {name, matches};
+  return lookupName(name, aliases);
 }
 
 const needInput = summary => ({status: 'input_required', summary, result: {status: 'input_required'}});
@@ -104,6 +111,7 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
   }
   return async function handleEvent(event, env) {
     const body = event.body ?? {};
+    const task = body.task;
     const {id: repoID, name: boundName} = validateRuntimeScope(env);
     // The Runtime supplies the repository on the event envelope, not in the instruction.
     const repository = event.repository?.full_name;
@@ -111,7 +119,13 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
         (boundName && repository !== boundName) || !positiveInt(event.event_id)) {
       throw new Error('Mining requires an event from the bound repository');
     }
-    if (body.pull_request || body.issue?.pull_request) {
+    if (task && (task.version !== 'agent-task/v1' || task.id !== event.delivery_id ||
+        typeof task.instruction !== 'string' || !task.instruction.trim() || !task.source)) {
+      return needInput('无法确认受委托的挖掘任务。未运行探测或建单。');
+    }
+    const taskIssue = task?.source.issue;
+    if (body.pull_request || body.issue?.pull_request || task?.source.type === 'pull_request' ||
+        task?.source.pull_request || taskIssue?.pull_request) {
       return needInput('请从挖掘任务工单或仓库 ChatBot 发起需求挖掘，不在 PR 上执行。');
     }
 
@@ -120,8 +134,14 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
       throw new Error('Expected a trusted DevStar origin');
     }
     const credential = event.credentials?.service_account?.token;
-    const chat = isChatDelegation(body);
-    const sourceNumber = chat ? null : body.issue?.number;
+    const chat = task ? body.source === 'chatbot_tool' && Boolean(String(body.chat_run_id ?? '').trim()) : isChatDelegation(body);
+    const issueDelegation = task ? !chat && task.source.type === 'issue' && positiveInt(taskIssue?.number) &&
+      task.source.source_event === 'issue_comment' : isIssueDelegation(body) || isManualIssueDelegation(body);
+    if (task && (!chat && !issueDelegation || issueDelegation && body.issue?.number != null &&
+        Number(body.issue.number) !== Number(taskIssue.number))) {
+      return needInput('无法确认挖掘任务的来源。未运行探测或建单。');
+    }
+    const sourceNumber = chat ? null : task ? taskIssue?.number : body.issue?.number;
     let source;
     if (positiveInt(sourceNumber)) {
       if (!String(credential ?? '').trim()) throw new Error('The delegated event has no service-account credential');
@@ -135,7 +155,10 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
         return needInput(error.message);
       }
     }
-    const {instance, name, matches} = lookupInstance(body, known, aliases, source);
+    const {instance, name, matches} = task
+      ? lookupInstruction(task.instruction, [body.user_input, source?.title,
+        body.source === 'issue_comment' ? source?.body : undefined], known, aliases)
+      : lookupInstance(body, known, aliases, source);
     if (!instance) {
       const summary = matches?.length
         ? `目录中有多个名为 ${name} 的样例，请选一个：${matches.slice(0, 8).join('、')}。`
@@ -143,7 +166,7 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
       return needInput(summary + ' 未启动探测或建单。');
     }
     if (!String(credential ?? '').trim()) throw new Error('The delegated event has no service-account credential');
-    const resultOnly = [body.instruction, body.user_input, body.command, source?.title, source?.body]
+    const resultOnly = [task?.instruction ?? body.instruction, body.user_input, !task ? body.command : undefined, source?.title, source?.body]
       .some(value => typeof value === 'string' && resultOnlyPattern.test(value));
     const stateRoot = env.MINING_AGENT_STATE_DIR || path.join(env.AGENT_REPO_PATH || '', '.devstar', 'runtime', 'mining');
     if (!path.isAbsolute(stateRoot)) throw new Error('Mining needs an absolute persistent AGENT_REPO_PATH or MINING_AGENT_STATE_DIR');
@@ -158,7 +181,7 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
     }
     const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) =>
       /^(?:PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|LANG|LC_ALL|DOCKER_HOST|DOCKER_CONTEXT|DOCKER_CONFIG|DOCKER_CERT_PATH|DOCKER_TLS_VERIFY|OPENJIUWEN_API_BASE|OPENJIUWEN_API_KEY|OPENJIUWEN_MODEL|MINING_PYTHON|MINING_OFFICIAL_IMAGE_ID|MINING_OFFICIAL_LAB_LABEL|MINING_OFFICIAL_RECOVERY_SOURCE|MINING_SCOPE)$/i.test(name)));
-    const sourceIssue = isIssueDelegation(body) || isManualIssueDelegation(body) ? Number(sourceNumber) : undefined;
+    const sourceIssue = issueDelegation ? Number(sourceNumber) : undefined;
     const receipt = await pipeline(instance, state, repository, {signal, sourceIssue, resultOnly, recoverIncomplete: true, env: {
       ...childEnv, DEVSTAR_URL: platform.origin, GITHUB_SERVER_URL: platform.origin, DEVSTAR_TOKEN: credential,
       MINING_EXECUTION_LABEL: `devstar-mining-run=${randomUUID().replaceAll('-', '')}`,

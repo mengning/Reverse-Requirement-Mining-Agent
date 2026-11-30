@@ -3,6 +3,8 @@
   "display_name": "Requirements Mining Agent",
   "description": "Explore one ProgramBench reference program and return verifiable requirements.",
   "launch_kind": "subscription_service",
+  "task_contract": "agent-task/v1",
+  "execution_mode": "one-shot",
   "subscriptions": ["agent_command"],
   "capabilities": ["task_dispatch"],
   "allowed_scopes": ["repository"],
@@ -12,22 +14,6 @@
     "schema_version": "v1",
     "name": "requirements-mining",
     "display_name": "Requirements Mining Agent",
-    "description": "Collects black-box evidence from a mining task Issue or repository ChatBot. Creates a requirements Issue by default; an explicit result-only request returns the report without creating an Issue.",
-    "capabilities": [
-      {
-        "id": "requirements-mining",
-        "title": "Black-box requirements mining",
-        "description": "Resolve one ProgramBench program in the official catalog and return real commands, observations, exit codes, candidate requirements, and open questions. Deliver a new requirements Issue by default. If the user explicitly says not to create an Issue or to return only results, preserve that constraint and return the report in the existing discussion or ChatBot. Close an originating task Issue only with explicit authorization after creating and linking the requirements Issue. No specification PRs or fixed probe vectors.",
-        "when_to_use": "Select for an Issue or ChatBot requesting exploration of one ProgramBench sample. An exact catalog ID or unique program name suffices: use the Agent's default exploration scope if no scope is given. Do not ask for individual test inputs, expected outputs, or format when they can be determined during exploration. Do not route an Issue with existing mining evidence for specifications back to mining.",
-        "required_context": ["repository", "goal"]
-      }
-    ],
-    "commands": [
-      {
-        "name": "/mine",
-        "capability": "requirements-mining",
-        "description": "Explore one ProgramBench program by name or exact catalog ID."
-      }
-    ]
+    "description": "Explore one official ProgramBench program from a task Issue or repository ChatBot. A catalog ID or unique program name is enough; use default coverage when scope is open. Return commands, observations, exit codes, candidate requirements and unverified cases. Create one requirements Issue by default, or return the report without creating an Issue when explicitly requested. Do not select this Agent to author a specification from evidence already collected, create a specification PR, or execute exact prewritten probes."
   }
 }
