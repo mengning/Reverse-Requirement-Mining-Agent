@@ -22,6 +22,59 @@ const env = {
   GITHUB_TOKEN: 'unrelated-token', OPENJIUWEN_MODEL: 'fixture-model',
 };
 
+test('teacher short input selects the official sample and explicit report-only mode never posts an Issue', async t => {
+  const state = await mkdtemp(path.join(os.tmpdir(), 'requirements-report-only-'));
+  t.after(() => rm(state, {recursive: true, force: true}));
+  const gron = 'tomnomnom__gron.88a6234';
+  const short = `用 ProgramBench 官方 gron 样例（${gron}）`;
+  let runs = 0;
+  const handle = createHandler({
+    catalog: [gron],
+    pipeline: (id, output, repo, options) => runOfficialPipeline(id, output, repo, {
+      ...options,
+      run: async (target, directory) => {
+        assert.equal(target, gron);
+        runs++;
+        await mkdir(directory);
+        await writeFile(path.join(directory, 'issue.json'), JSON.stringify({title: 'gron', body: 'Observed exit 0'}));
+      },
+      request: async (url, request) => {
+        assert.equal(url, `${origin}/api/v1/repos/${repository}`);
+        assert.equal(request.method, undefined);
+        return Response.json({full_name: repository});
+      },
+    }),
+  });
+  const body = {source: 'chatbot_tool', agent_capability_id: 'requirements-mining',
+    chat_run_id: 'teacher-repro', command: '/mine', instruction: 'Explore the named sample',
+    user_input: `@reverse-requirement-mining-agent ${short}。只返回结果，不创建工单。`};
+  const options = {...env, MINING_AGENT_STATE_DIR: state};
+  const result = await handle({...event, body}, options);
+  assert.match(result.summary, /未创建工单/);
+  assert.deepEqual(result.result, {status: 'completed', report: 'Observed exit 0'});
+  assert.deepEqual(await handle({...event, body}, options), result);
+  assert.equal(runs, 1);
+  assert.ok(!(await readdir(path.join(state, '12', '19'))).includes('publication.json'));
+  await assert.rejects(() => handle({...event, body: {...body, user_input: short}}, options), /其他程序或仓库/);
+});
+
+test('manual mention can use a named sample from its source Issue without repeating the name', async () => {
+  const gron = 'tomnomnom__gron.88a6234';
+  const body = {source: 'issue_comment', source_event: 'issue_comment', issue: {number: 4}, command: '你来决定'};
+  const handle = createHandler({catalog: [gron],
+    readIssue: async () => ({number: 4, title: `用 ProgramBench 官方 gron 样例（${gron}）挖掘需求`, body: '不建单，只返回结果。'}),
+    pipeline: async (target, _, repo, options) => {
+      assert.equal(target, gron);
+      assert.equal(repo, repository);
+      assert.equal(options.resultOnly, true);
+      assert.equal(options.sourceIssue, 4);
+      return {report: {body: 'Observed exit 0'}};
+    },
+  });
+  const result = await handle({...event, body}, {...env, MINING_AGENT_STATE_DIR: os.tmpdir()});
+  assert.match(result.summary, /Observed exit 0/);
+});
+
 test('platform-bound event publishes once and reuses the workspace receipt on replay', async t => {
   const state = await mkdtemp(path.join(os.tmpdir(), 'requirements-agent-'));
   t.after(() => rm(state, {recursive: true, force: true}));
@@ -341,7 +394,7 @@ test('the official runner refuses exact probes from the original Issue even if P
   assert.equal(reads, 1);
   assert.equal(result.status, 'input_required');
   assert.match(result.summary, /原样执行/);
-  assert.equal(result.result, undefined);
+  assert.deepEqual(result.result, {status: 'input_required'});
 });
 
 test('issue and ChatBot use the same publication path; only the opted-in task issue closes after a receipt', async t => {
