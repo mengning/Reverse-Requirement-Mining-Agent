@@ -10,6 +10,7 @@ const programName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const benchmarkName = /\bProgramBench[ \t]*(?:的[ \t]*)?(?:(?:官方[ \t]*)?(?:任务目录|目录|样例|实例|程序|任务)(?:中|里)?(?:的)?[ \t]*|官方[ \t]+|(?:official[ \t]+)?(?:sample|instance|program)[ \t]+)?`?([A-Za-z0-9][A-Za-z0-9._-]*)`?/gi;
 const alternativeName = /^[ \t]*(?:或(?:者)?|与|和|、|\/|\b(?:or|and)\b)[ \t]*`?[A-Za-z0-9]/i;
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
+const resultOnlyPattern = /(?:不(?:要|用|必|需)?|禁止|不得|别)(?:再|为此)?\s*(?:(?:创建|新建|生成|另建|发布)\s*(?:新(?:的)?\s*)?(?:工单|issue)|建单)|(?:只|仅)(?:要|需|需返回|返回|给出|产出)\s*(?:本次|挖掘|需求挖掘)?\s*结果|\b(?:do not|don't|never)\s+(?:create|open|publish)\s+(?:an?\s+|new\s+)*issues?\b|\b(?:report|results?)\s+only\b/iu;
 const positiveInt = (value) => /^[1-9]\d*$/.test(String(value ?? '')) && Number.isSafeInteger(Number(value));
 const validRepository = (name) => typeof name === 'string' && name === name.trim() &&
   repoPattern.test(name) && name.split('/').every(part => part !== '.' && part !== '..');
@@ -17,6 +18,11 @@ const validRepository = (name) => typeof name === 'string' && name === name.trim
 function isIssueDelegation(body) {
   return body.source === 'agent_command' && body.source_event === 'issue_comment' &&
     body.capability === 'requirements-mining' && positiveInt(body.issue?.number) && !body.chat_run_id && !body.pull_request;
+}
+
+function isManualIssueDelegation(body) {
+  return body.source === 'issue_comment' && body.source_event === 'issue_comment' &&
+    positiveInt(body.issue?.number) && !body.chat_run_id && !body.pull_request;
 }
 
 function isChatDelegation(body) {
@@ -29,13 +35,17 @@ function authorizesSourceClosure(source) {
   return /^(?:本单|本工单)(?:仅用于|只用于)需求挖掘[。；;]\s*(?:需求工单|新需求工单)(?:创建|发布|交付)后关闭本(?:工)?单[。！!]?$/mu.test(source.body);
 }
 
-function lookupInstance(body, known, aliases) {
-  const command = String(body?.command ?? '').trim();
+function lookupInstance(body, known, aliases, source) {
+  const manual = isManualIssueDelegation(body);
+  const original = String(body.command ?? '').trim();
+  const command = manual && !original.startsWith('/') ? '/mine' : original;
   const parts = command.split(/\s+/);
   if (parts[0] !== '/mine') return {};
-  const instruction = String(body.instruction ?? body.workflow?.selected_operation ?? '').trim();
+  const instruction = manual && command === '/mine'
+    ? [source?.title, source?.body, original === '/mine' ? '' : original].filter(Boolean).join('\n').trim()
+    : String(body.instruction ?? body.workflow?.selected_operation ?? '').trim();
   let name;
-  if ((!isIssueDelegation(body) && !isChatDelegation(body)) || !instruction) {
+  if ((!isIssueDelegation(body) && !isChatDelegation(body) && !manual) || !instruction) {
     if (parts.length !== 2) return {};
     if (instancePattern.test(parts[1])) return known.has(parts[1]) ? {instance: parts[1]} : {};
     name = parts[1];
@@ -47,7 +57,11 @@ function lookupInstance(body, known, aliases) {
       if (instancePattern.test(parts[1])) return known.has(parts[1]) ? {instance: parts[1]} : {};
       name = parts[1];
     }
-    const ids = new Set(instruction.match(instructionInstance));
+    const ids = new Set([
+      ...instruction.matchAll(instructionInstance),
+      ...String(body.user_input ?? '').matchAll(instructionInstance),
+      ...String(source?.title ?? '').matchAll(instructionInstance),
+    ].map(match => match[0]));
     if (ids.size) {
       const [instance] = ids;
       return ids.size === 1 && known.has(instance) && (!name || aliases.get(name.toLowerCase())?.includes(instance)) ? {instance} : {};
@@ -62,6 +76,8 @@ function lookupInstance(body, known, aliases) {
   const matches = aliases.get(name.toLowerCase()) ?? [];
   return matches.length === 1 ? {instance: matches[0]} : {name, matches};
 }
+
+const needInput = summary => ({status: 'input_required', summary, result: {status: 'input_required'}});
 
 export function validateRuntimeScope(env) {
   const id = String(env.DEVSTAR_AGENT_SCOPE_REPO_ID ?? '');
@@ -87,6 +103,7 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
     aliases.set(name, [...(aliases.get(name) ?? []), id]);
   }
   return async function handleEvent(event, env) {
+    const body = event.body ?? {};
     const {id: repoID, name: boundName} = validateRuntimeScope(env);
     // The Runtime supplies the repository on the event envelope, not in the instruction.
     const repository = event.repository?.full_name;
@@ -94,16 +111,8 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
         (boundName && repository !== boundName) || !positiveInt(event.event_id)) {
       throw new Error('Mining requires an event from the bound repository');
     }
-    if (event.body?.pull_request || event.body?.issue?.pull_request) {
-      return {status: 'input_required', summary: '请从挖掘任务工单或仓库 ChatBot 发起需求挖掘，不在 PR 上执行。'};
-    }
-
-    const {instance, name, matches} = lookupInstance(event.body, known, aliases);
-    if (!instance) {
-      const summary = matches?.length
-        ? `目录中有多个名为 ${name} 的样例，请选一个：${matches.slice(0, 8).join('、')}。`
-        : name ? `当前目录没有可运行的 ${name} 样例。请确认要测哪个程序。` : '请明确要测的一个 ProgramBench 程序。';
-      return {status: 'input_required', summary: summary + ' 未启动探测或建单。'};
+    if (body.pull_request || body.issue?.pull_request) {
+      return needInput('请从挖掘任务工单或仓库 ChatBot 发起需求挖掘，不在 PR 上执行。');
     }
 
     const platform = new URL(env.SELF_URL || env.DEVSTAR_PLATFORM_URL);
@@ -111,21 +120,31 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
       throw new Error('Expected a trusted DevStar origin');
     }
     const credential = event.credentials?.service_account?.token;
-    if (!String(credential ?? '').trim()) throw new Error('The delegated event has no service-account credential');
-    const chat = isChatDelegation(event.body);
-    const sourceNumber = chat ? null : event.body.issue?.number;
+    const chat = isChatDelegation(body);
+    const sourceNumber = chat ? null : body.issue?.number;
     let source;
-    if (positiveInt(sourceNumber) && !event.body.pull_request) {
+    if (positiveInt(sourceNumber)) {
+      if (!String(credential ?? '').trim()) throw new Error('The delegated event has no service-account credential');
       source = await readIssue(event, 'GET', `/issues/${Number(sourceNumber)}`, undefined, env);
       if (Number(source?.number) !== Number(sourceNumber) || typeof source.body !== 'string' || source.pull_request)
         throw new Error('Cannot verify the source issue');
       try {
         if (readFixedProbes(source.body).length)
-          return {status: 'input_required', summary: '官方探索运行器不保证固定参数和输入原样执行。未运行探测或建单。'};
+          return needInput('官方探索运行器不保证固定参数和输入原样执行。未运行探测或建单。');
       } catch (error) {
-        return {status: 'input_required', summary: error.message};
+        return needInput(error.message);
       }
     }
+    const {instance, name, matches} = lookupInstance(body, known, aliases, source);
+    if (!instance) {
+      const summary = matches?.length
+        ? `目录中有多个名为 ${name} 的样例，请选一个：${matches.slice(0, 8).join('、')}。`
+        : name ? `当前目录没有可运行的 ${name} 样例。请确认要测哪个程序。` : '请明确要测的一个 ProgramBench 程序。';
+      return needInput(summary + ' 未启动探测或建单。');
+    }
+    if (!String(credential ?? '').trim()) throw new Error('The delegated event has no service-account credential');
+    const resultOnly = [body.instruction, body.user_input, body.command, source?.title, source?.body]
+      .some(value => typeof value === 'string' && resultOnlyPattern.test(value));
     const stateRoot = env.MINING_AGENT_STATE_DIR || path.join(env.AGENT_REPO_PATH || '', '.devstar', 'runtime', 'mining');
     if (!path.isAbsolute(stateRoot)) throw new Error('Mining needs an absolute persistent AGENT_REPO_PATH or MINING_AGENT_STATE_DIR');
     const state = path.join(stateRoot, repoID, String(event.event_id));
@@ -135,15 +154,20 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
         return '';
       });
       if (!prior || JSON.parse(prior).status !== 'created')
-        return {status: 'input_required', summary: '挖掘任务工单已关闭，未启动探测或建单。'};
+        return needInput('挖掘任务工单已关闭，未启动探测或建单。');
     }
     const childEnv = Object.fromEntries(Object.entries(env).filter(([name]) =>
       /^(?:PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|TEMP|TMP|TMPDIR|LANG|LC_ALL|DOCKER_HOST|DOCKER_CONTEXT|DOCKER_CONFIG|DOCKER_CERT_PATH|DOCKER_TLS_VERIFY|OPENJIUWEN_API_BASE|OPENJIUWEN_API_KEY|OPENJIUWEN_MODEL|MINING_PYTHON|MINING_OFFICIAL_IMAGE_ID|MINING_OFFICIAL_LAB_LABEL|MINING_OFFICIAL_RECOVERY_SOURCE|MINING_SCOPE)$/i.test(name)));
-    const sourceIssue = isIssueDelegation(event.body) ? Number(sourceNumber) : undefined;
-    const receipt = await pipeline(instance, state, repository, {signal, sourceIssue, recoverIncomplete: true, env: {
+    const sourceIssue = isIssueDelegation(body) || isManualIssueDelegation(body) ? Number(sourceNumber) : undefined;
+    const receipt = await pipeline(instance, state, repository, {signal, sourceIssue, resultOnly, recoverIncomplete: true, env: {
       ...childEnv, DEVSTAR_URL: platform.origin, GITHUB_SERVER_URL: platform.origin, DEVSTAR_TOKEN: credential,
       MINING_EXECUTION_LABEL: `devstar-mining-run=${randomUUID().replaceAll('-', '')}`,
     }});
+    if (resultOnly) {
+      if (!receipt.report?.body?.trim()) throw Error('Exploration did not return a report');
+      return {summary: chat ? '需求挖掘完成，未创建工单。' : `需求挖掘完成（未创建工单）：\n\n${receipt.report.body}`,
+        result: {status: 'completed', report: receipt.report.body}};
+    }
     const issue = new URL(receipt.issue_url);
     if (!positiveInt(receipt.number) || receipt.number === sourceIssue || issue.origin !== platform.origin ||
         issue.pathname !== `/${repository}/issues/${receipt.number}`) {

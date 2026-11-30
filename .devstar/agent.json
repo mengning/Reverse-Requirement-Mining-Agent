@@ -1,7 +1,7 @@
 {
   "id": "requirements-mining",
   "display_name": "Requirements Mining Agent",
-  "description": "Explore one ProgramBench reference program and publish a linked requirements Issue.",
+  "description": "Explore one ProgramBench reference program and return verifiable requirements.",
   "launch_kind": "subscription_service",
   "subscriptions": ["agent_command"],
   "capabilities": ["task_dispatch"],
@@ -12,13 +12,13 @@
     "schema_version": "v1",
     "name": "requirements-mining",
     "display_name": "Requirements Mining Agent",
-    "description": "Collects black-box evidence and creates a requirements Issue. Input can come from a mining task Issue or repository ChatBot.",
+    "description": "Collects black-box evidence from a mining task Issue or repository ChatBot. Creates a requirements Issue by default; an explicit result-only request returns the report without creating an Issue.",
     "capabilities": [
       {
         "id": "requirements-mining",
         "title": "Black-box requirements mining",
-        "description": "Resolve a ProgramBench program name in the official catalog, explore its official reference program, and publish a new requirements Issue with real inputs, outputs, and exit codes. This exploration mode does not accept fixed probe vectors. Link back to an originating mining task Issue; close that task only when its author permits it. Does not create specification PRs.",
-        "when_to_use": "Select when an Issue or ChatBot asks to explore one ProgramBench program. Name it as 'ProgramBench program NAME' or use its exact ID if already provided. A unique program name is enough. Do not route an Issue that already contains mining evidence for specification authoring back to mining.",
+        "description": "Resolve one ProgramBench program in the official catalog and return real commands, observations, exit codes, candidate requirements, and open questions. Deliver a new requirements Issue by default. If the user explicitly says not to create an Issue or to return only results, preserve that constraint and return the report in the existing discussion or ChatBot. Close an originating task Issue only with explicit authorization after creating and linking the requirements Issue. No specification PRs or fixed probe vectors.",
+        "when_to_use": "Select for an Issue or ChatBot requesting exploration of one ProgramBench sample. An exact catalog ID or unique program name suffices: use the Agent's default exploration scope if no scope is given. Do not ask for individual test inputs, expected outputs, or format when they can be determined during exploration. Do not route an Issue with existing mining evidence for specifications back to mining.",
         "required_context": ["repository", "goal"]
       }
     ],
