@@ -14,6 +14,6 @@
     "schema_version": "v1",
     "name": "requirements-mining",
     "display_name": "Requirements Mining Agent",
-    "description": "Explore one official ProgramBench program from a task Issue or repository ChatBot. A catalog ID or unique program name is enough; use default coverage when scope is open. Return commands, observations, exit codes, candidate requirements and unverified cases. Create one requirements Issue by default, or return the report without creating an Issue when explicitly requested. Do not select this Agent to author a specification from evidence already collected, create a specification PR, or execute exact prewritten probes."
+    "description": "Actually run and test one official ProgramBench reference executable in isolation. 本 Agent 能实测运行官方程序，不只是整理文档。若用户只说测试而未指定对象，先问要测哪个程序，不要声称缺少可执行的 Agent。A catalog ID or unique program name is enough. The source repository need not contain that program. Use default coverage if unspecified. Return real commands, outputs, exit codes, candidate requirements and unverified cases. Create one requirements Issue by default; if only results are requested, return the report without creating an Issue. Do not author specification PRs or promise to execute exact prewritten probes."
   }
 }

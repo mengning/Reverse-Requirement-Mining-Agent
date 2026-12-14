@@ -55,6 +55,12 @@ test('unified task supports ChatBot, Planner, and direct mentions without legacy
   assert.equal((await handle(stale, options)).status, 'input_required');
   assert.equal(reads, 2);
   assert.equal(runs, 3);
+  const prPage = structuredClone(chat);
+  prPage.body.task.source = {type: 'pull_request', source_event: 'chatbot_tool', pull_request: {number: 3}};
+  prPage.body.pull_request = {number: 3};
+  assert.equal((await handle(prPage, options)).result.report, 'Observed exit 0');
+  assert.equal(reads, 2, 'ChatBot must not read, comment on or close the viewed PR');
+  assert.equal((await handle({...prPage, body: {...prPage.body, source: 'agent_command'}}, options)).status, 'input_required');
 });
 
 test('teacher short input selects the official sample and explicit report-only mode never posts an Issue', async t => {
@@ -240,6 +246,9 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
     '请用 ProgramBench 官方目录中的 gron 样例，做黑盒实测并整理成一张中文需求工单。',
     '用 ProgramBench 官方任务 gron 实测。',
     '请测 ProgramBench 官方 gron。',
+    '用官方 gron 样例测一下单色 JSON 转换，把结果建成中文需求工单。',
+    '用官方 `gron` 示例实测。',
+    '测一下 gron，把结果建成中文需求工单。',
   ]) {
     assert.equal((await handle({...event, body: {...body, instruction}}, options)).result.issue_number, 7);
   }
@@ -247,10 +256,14 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
     '请用 ProgramBench 官方目录中的 gron 或 sd。',
     '用 ProgramBench 官方目录中的 unknown，参考 gron。',
     '用 ProgramBench 官方目录中的 gron 和 ProgramBench 的 sd。',
+    '用官方 gron 样例或 sd 样例。',
+    '用官方 unknown 样例，参考 gron。',
+    '测一下 gron 或 sd。',
+    '测一下。',
   ]) {
     assert.equal((await handle({...event, body: {...body, instruction}}, options)).status, 'input_required');
   }
-  assert.equal(calls, 3);
+  assert.equal(calls, 6);
 });
 
 test('a pre-publication failure preserves diagnostics and permits one successful replay', async t => {
@@ -497,6 +510,20 @@ test('issue and ChatBot use the same publication path; only the opted-in task is
   assert.match((await handle({...event, event_id: 23, body: issue}, opts)).summary, /原任务未确认关闭/);
   assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
   assert.equal(publications, 4);
+  failClose = false;
+  const closeRequest = '请回贴新工单链接后关闭本任务单。';
+  issueBody = '请用 ProgramBench 官方 gron 样例实测含空对象的数组文件的单色正向转换，把实际输入、输出和退出码整理成新的中文需求工单，供后续编写候选规格。' + closeRequest;
+  await handle({...event, event_id: 24, body: issue}, opts);
+  assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
+  for (const [i, example] of [
+    '请回贴新工单链接，不要关闭本任务单。', '请回贴新工单链接后关闭新需求工单。',
+    closeRequest + '暂时不要关闭本单。', '> ' + closeRequest,
+    '```text\n' + closeRequest + '\n```', '是否应该回贴新工单链接后关闭本任务单？',
+  ].entries()) {
+    issueBody = example;
+    await handle({...event, event_id: 25 + i, body: issue}, opts);
+    assert.deepEqual(trace.splice(0), ['GET', 'publish'], example);
+  }
 });
 
 test('unsupported runtime will not silently fall back to model-generated arguments', async () => {
@@ -507,4 +534,48 @@ test('unsupported runtime will not silently fall back to model-generated argumen
   const result = await handle({...event, body: {...event.body, issue: {number: 407}}}, env);
   assert.equal(result.status, 'input_required');
   assert.match(result.summary, /原样执行/);
+});
+
+test('Planner mining delegation can resolve a program named only in the source issue body', async () => {
+  const gron = 'tomnomnom__gron.88a6234';
+  const delivery = 'planner-source-body';
+  let runs = 0;
+  const handle = createHandler({catalog: [instance, gron],
+    readIssue: async () => ({number: 25, title: '挖掘单色转换需求', body: '用官方 gron 样例实际跑一下 JSON 正向转换。'}),
+    pipeline: async id => {
+      assert.equal(id, gron);
+      runs++;
+      return {number: 31, issue_url: origin + '/' + repository + '/issues/31'};
+    },
+  });
+  const task = {version: 'agent-task/v1', id: delivery, instruction: '实测运行官方参考程序，并创建需求工单。',
+    source: {type: 'issue', source_event: 'issue_comment', issue: {number: 25}}};
+  const args = {...event, delivery_id: delivery, body: {source: 'agent_command', task, issue: {number: 25}}};
+  const opts = {...env, MINING_AGENT_STATE_DIR: os.tmpdir()};
+  assert.equal((await handle(args, opts)).result.issue_number, 31);
+  task.instruction = '用官方 sd 样例测试。';
+  assert.equal((await handle(args, opts)).status, 'input_required');
+  assert.equal(runs, 1);
+});
+
+test('forwards scoped user instruction into childEnv.MINING_SCOPE and bounds length', async () => {
+  const gron = 'tomnomnom__gron.88a6234';
+  const scopes = [];
+  const handle = createHandler({catalog: [gron],
+    readIssue: async () => ({number: 26, title: 'gron 测试', body: '用官方 gron 样例实测单色输出。'}),
+    pipeline: async (_id, _state, _repo, options) => {
+      scopes.push(options.env.MINING_SCOPE);
+      return {number: 32, issue_url: origin + '/' + repository + '/issues/32'};
+    },
+  });
+  const opts = {...env, MINING_AGENT_STATE_DIR: os.tmpdir(), MINING_SCOPE: 'fallback-scope'};
+  const longInstruction = '在官方 gron 样例上重点测 --ungron。' + 'x'.repeat(3500);
+  const task = {version: 'agent-task/v1', id: 'scope-task-1', instruction: longInstruction,
+    source: {type: 'issue', source_event: 'issue_comment', issue: {number: 26}}};
+  await handle({...event, delivery_id: 'scope-task-1', body: {source: 'agent_command', task, issue: {number: 26}}}, opts);
+  assert.equal(scopes[0].length, 3000);
+  assert.ok(scopes[0].startsWith('在官方 gron 样例上重点测 --ungron。'));
+
+  await handle({...event, event_id: 27, body: {command: `/mine ${gron}`}}, opts);
+  assert.equal(scopes[1], 'fallback-scope');
 });

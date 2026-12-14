@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import uuid
 from urllib.parse import urlsplit
 
@@ -21,6 +22,38 @@ REPORT = "requirements-mining.md"
 MAX_REPORT_BYTES = 30000
 MAX_TRAJECTORY_BYTES = 5 * 1024 * 1024
 MAX_ISSUE_BODY_BYTES = 18 * 1024
+SECTIONS = ("程序定位与核心价值", "核心功能全景与覆盖矩阵", "核心行为详解与代表性样例",
+            "关键边界、限制与未验证范围", "供下游 Spec 编写的结构化线索")
+
+
+def validate_report(report, observed_ids):
+    """Reject incomplete reader-facing drafts before creating a handoff."""
+    if re.search(r"^\s*(?:`{3,}|~{3,})|</?(?:summary|details)\b|<!--", report, re.M | re.I):
+        raise ValueError("正文不要包含原始日志块或隐藏内容；运行器会生成证据附录")
+    headings = list(re.finditer(r"^##[ \t]+([^\r\n]+)", report, re.M))
+    titles = [m[1].strip() for m in headings]
+    expected = [f"{n}. {title}" for n, title in enumerate(SECTIONS, 1)]
+    if titles != expected or report[:headings[0].start()].strip():
+        raise ValueError("需求报告必须按顺序填写五个栏目：" + "；".join(expected))
+    parts = [report[h.end():headings[i+1].start() if i+1 < len(headings) else None].strip()
+             for i, h in enumerate(headings)]
+    if not all(parts):
+        raise ValueError("需求报告含空栏目")
+    # Markdown tables require a literal pipe to be escaped even inside a code span.
+    matrix = re.sub(r"(`+)([^`\r\n]+)\1", lambda m: re.sub(r"(?<!\\)\|", r"\\|", m[0]), parts[1])
+    rows = [re.split(r"(?<!\\)\|", line.strip().strip("|")) for line in matrix.splitlines() if line.strip()]
+    rows = [[cell.strip() for cell in row] for row in rows]
+    if (len(rows) < 3 or rows[0] != ["功能模块", "关键参数/入口", "核心行为简述", "本次状态"]
+            or len(rows[1]) != 4 or not all(re.fullmatch(r":?-{3,}:?", cell) for cell in rows[1])
+            or any(len(row) != 4 or not all(row) or not re.fullmatch(
+                       r"(?:已实测|仅文档声明|未探索)(?:（[^（）\n]+）)?", row[3])
+                   for row in rows[2:])):
+        raise ValueError("核心功能全景须包含四列覆盖表，每项标明已实测、仅文档声明或未探索")
+    refs = re.findall(r"\bOBS-(\d+)\b", report)
+    if (not re.search(r"\[实测 OBS-\d+\b", parts[2])
+            or any(n not in observed_ids for n in refs)):
+        raise ValueError("核心行为须引用本次轨迹中存在的直接调用 [实测 OBS-n]")
+    return report[:headings[1].end()] + report[headings[1].end():headings[2].start()].replace(parts[1], matrix, 1) + report[headings[2].start():]
 
 
 def public_source_origin(key, value):
@@ -127,8 +160,9 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
             action = pending.pop(index)
             if not message["extra"].get("exception_info"):
                 observations.append((action["command"], message["extra"]["returncode"], message.get("content", "")))
-    if not any(confirmed_reference_result(command, code, output, executable)
-               for command, code, output in observations):
+    direct = [(command, code, output) for command, code, output in observations
+              if confirmed_reference_result(command, code, output, executable) and REPORT not in command]
+    if not direct:
         raise ValueError("运行轨迹没有可确认的直接程序调用，不能生成工单")
     with tarfile.open(folder / "submission.tar.gz", "r:gz") as archive:
         matches = [member for member in archive if member.name in (REPORT, "./" + REPORT)]
@@ -140,13 +174,23 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
         report = report_file.read(MAX_REPORT_BYTES + 1).decode("utf-8").strip()
     if not report or len(report.encode("utf-8")) > MAX_REPORT_BYTES:
         raise ValueError("需求报告为空或过大")
+    labels = []
+    seen = set()
+    for command, _, _ in direct:
+        marker = re.search(r"[ \t]+# OBS-([1-9][0-9]{0,3})[ \t]*$", command)
+        n = marker[1] if marker else None
+        if n in seen:
+            raise ValueError(f"直接调用的证据编号重复：OBS-{n}")
+        if n:
+            seen.add(n)
+        labels.append("OBS-" + n if n else "直接调用（未编号）")
+    report = validate_report(report, seen)
     handoff = "" if result_only else (
         "请依据以下文档和黑盒观察，对照仓库已有规格评审需求，整理候选规格并提交评审 PR；未验证的边界保留为开放问题。\n\n"
     )
-    introduction = handoff + (
+    introduction = report + "\n\n" + handoff + (
         f"参考程序：{source_label} `{instance}`。以下是模型对本次有限探索的归纳，"
         "不是官方标准答案，也不代表全部需求；未观察到的行为应保留为待验证。\n\n"
-        f"## 候选需求与边界\n\n{report}\n\n"
     )
     evidence_header = (
         "<details>\n<summary>查看运行依据（命令与真实返回）</summary>\n\n"
@@ -159,15 +203,21 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
     if len((introduction + evidence_header + ending).encode("utf-8")) > MAX_ISSUE_BODY_BYTES:
         raise ValueError("候选报告过长，无法在平台分析上限内完整发布；请缩小探索范围，完整报告与轨迹已保留")
     evidence = []
-    for command, code, output in observations:
-        if not confirmed_reference_result(command, code, output, executable) or REPORT in command:
-            continue
+    room = MAX_ISSUE_BODY_BYTES - len((introduction + evidence_header + ending).encode("utf-8"))
+    for identifier, (command, code, output) in zip(labels, direct):
         # Fences are made longer than any fence in untrusted command/output.
         visible = re.search(r"<output>([\s\S]*?)</output>", output)
         text = f"$ {command}\nRecorded command exit: {code}\n{visible[1] if visible else output}"
         longest = max((len(match) for match in re.findall(r"`+", text)), default=0)
         fence = "`" * max(3, longest + 1)
-        block = f"{fence}text\n{text[:4000]}\n{fence}"
+        label = f"**{identifier}**\n\n{fence}text\n"
+        tail = f"\n{fence}"
+        available = min(4000, room // len(direct) - len((label + tail + "\n\n…（节选）").encode("utf-8")))
+        if available < 64:
+            raise ValueError("正文未留足实测附录空间，不能发布无可读依据的报告")
+        raw = text.encode("utf-8")
+        excerpt = raw[:available].decode("utf-8", errors="ignore") + ("…（节选）" if len(raw) > available else "")
+        block = label + excerpt + tail
         candidate = introduction + evidence_header + "\n\n".join([*evidence, block]) + ending
         if len(candidate.encode("utf-8")) <= MAX_ISSUE_BODY_BYTES:
             evidence.append(block)
@@ -251,7 +301,7 @@ def run(instance, output, model):
     env["OPENAI_API_BASE"] = env.pop("OPENJIUWEN_API_BASE")
     env.pop("DEVSTAR_TOKEN", None)
     env.pop("MINING_ISSUE_TOKEN", None)
-    env["MSWEA_GLOBAL_CALL_LIMIT"] = "12"
+    env["MSWEA_GLOBAL_CALL_LIMIT"] = str(config["agent"]["step_limit"])
     env["MSWEA_COST_TRACKING"] = "ignore_errors"
     env["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
     env["MSWEA_GLOBAL_CONFIG_DIR"] = str(output / "agent-config")
@@ -259,13 +309,32 @@ def run(instance, output, model):
                "^" + re.escape(instance) + "$", "--workers", "1", "--output", str(output),
                "--model", "openai/" + model.removeprefix("openai/"), "-c", str(official_config), "-c", str(config_file)]
     try:
-        subprocess.run(command, env=env, check=True, timeout=1200)
-        containers = labeled_containers(label, env)
-        if len(containers) != 1:
+        # The official runner may remove its --rm container before it exits.
+        # Bind the live container to this run, never infer identity from a tag.
+        identities = {}
+        end = time.monotonic() + 1200
+        with subprocess.Popen(command, env=env) as process:
+            try:
+                while process.poll() is None:
+                    for cid in labeled_containers(label, env):
+                        if cid not in identities:
+                            identities[cid] = actual_image(cid, reference, env)
+                            if len(identities) != 1 or (pinned_image and identities[cid] != pinned_image):
+                                raise ValueError("实际运行容器不唯一或镜像没有匹配锁定 ID，禁止发布")
+                    if time.monotonic() >= end:
+                        raise subprocess.TimeoutExpired(command, 1200)
+                    try:
+                        process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        pass
+                if process.returncode:
+                    raise subprocess.CalledProcessError(process.returncode, command)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+        if len(identities) != 1:
             raise ValueError("无法确定本次运行的唯一参考程序容器")
-        image_id = actual_image(containers[0], reference, env)
-        if pinned_image and image_id != pinned_image:
-            raise ValueError("实际运行镜像没有匹配锁定 ID，禁止发布")
+        image_id = next(iter(identities.values()))
     finally:
         containers = labeled_containers(label, env)
         if containers:
