@@ -76,6 +76,15 @@ class ReportTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.issue(valid.replace("[实测 OBS-7]", "[实测 OBS-7；另见 OBS-999]"))
 
+    def test_stdin_fixture_is_a_direct_invocation(self):
+        cmd = "./executable -F '.' '-' < /tmp/sd_dot.txt # OBS-7"
+        self.assertIn(cmd, self.issue(commands=(cmd,)))
+        for invalid in ("echo ./executable < x", "./executable < x | cat", "./executable < x; true",
+                        "./executable < $(echo x)", "./executable < x < y", "./executable << x",
+                        "./executable < ../x", "./executable\necho x < x"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.issue(commands=(invalid + " # OBS-7",))
+
     def test_unaudited_and_duplicate_ids(self):
         for calls in [("echo ./executable # OBS-7",), ("./executable --help # OBS-3",),
                       ("./executable a # OBS-7", "./executable b # OBS-7"),

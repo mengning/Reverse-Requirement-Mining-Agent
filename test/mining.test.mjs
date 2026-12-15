@@ -99,6 +99,26 @@ test('teacher short input selects the official sample and explicit report-only m
   await assert.rejects(() => handle({...event, body: {...body, user_input: short}}, options), /其他程序或仓库/);
 });
 
+test('repository chat card accepts a plain instruction without a legacy command', async () => {
+  const gron = 'tomnomnom__gron.88a6234';
+  const body = {source: 'chatbot_tool', agent_card_id: 4, chat_session_id: 'session', chat_run_id: 'run',
+    instruction: '测试 gron。只返回结果，不创建工单。'};
+  let calls = 0;
+  const handle = createHandler({catalog: [gron], pipeline: async (target, _, repo, options) => {
+    assert.equal(target, gron);
+    assert.equal(options.resultOnly, true);
+    calls++;
+    return {report: {body: 'Observed exit 0'}};
+  }});
+  const run = overrides => handle({...event, body: {...body, ...overrides}}, {...env, MINING_AGENT_STATE_DIR: os.tmpdir()});
+  await run({});
+  await run({command: body.instruction});
+  for (const bad of [{chat_run_id: ''}, {agent_card_id: 0}, {agent_capability_id: 'spec'},
+                     {command: '/other'}, {chat_session_id: ''}]) await run(bad);
+  await assert.rejects(handle({...event, body, repository: {id: 13, full_name: repository}}, env));
+  assert.equal(calls, 2);
+});
+
 test('manual mention can use a named sample from its source Issue without repeating the name', async () => {
   const gron = 'tomnomnom__gron.88a6234';
   const body = {source: 'issue_comment', source_event: 'issue_comment', issue: {number: 4}, command: '你来决定'};

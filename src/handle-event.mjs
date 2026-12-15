@@ -27,7 +27,9 @@ function isManualIssueDelegation(body) {
 }
 
 function isChatDelegation(body) {
-  return ((body.source === 'chatbot_tool' && body.agent_capability_id === 'requirements-mining') ||
+  const card = positiveInt(body.agent_card_id) && body.chat_session_id &&
+    !body.agent_capability_id && !body.capability && !body.issue && !body.issue_number;
+  return ((body.source === 'chatbot_tool' && (body.agent_capability_id === 'requirements-mining' || card)) ||
     (body.source === 'agent_command' && body.capability === 'requirements-mining')) &&
     Boolean(String(body.chat_run_id ?? '').trim()) && !body.pull_request;
 }
@@ -73,6 +75,10 @@ function lookupName(name, aliases) {
 function lookupInstance(body, known, aliases, source) {
   const manual = isManualIssueDelegation(body);
   const original = String(body.command ?? '').trim();
+  const chatText = String(body.instruction ?? '').trim();
+  if (isChatDelegation(body) && chatText && (!original || original === chatText)) {
+    return lookupInstruction(chatText, [body.user_input], known, aliases);
+  }
   const command = manual && !original.startsWith('/') ? '/mine' : original;
   const parts = command.split(/\s+/);
   if (parts[0] !== '/mine') return {};

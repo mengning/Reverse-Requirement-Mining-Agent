@@ -77,6 +77,13 @@ def execution_label(env):
 def direct_reference_command(command, executable):
     """Identify a simple direct invocation, not a substring in an echo or pipeline."""
     command = re.sub(r"^\s*cd[ \t]+/workspace[ \t]+&&[ \t]+", "", command, count=1)
+    # A single literal stdin fixture keeps the reference program's exit status.
+    # Strip it only for classification; the appendix retains the original command.
+    if "\n" in command or "\r" in command:
+        return False
+    fixture = re.fullmatch(r"([^#<>]+?)[ \t]+<[ \t]*(?:/tmp/|/workspace/|\./)?[A-Za-z0-9_][A-Za-z0-9_.-]*(?:[ \t]+# OBS-[1-9][0-9]{0,3})?[ \t]*", command)
+    if fixture:
+        command = fixture[1]
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars="|&;<>()")
         lexer.whitespace_split = True
