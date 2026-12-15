@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {pathToFileURL} from 'node:url';
 import {runOfficialPipeline} from '../mining/official-run.mjs';
-import {createHandler} from '../src/handle-event.mjs';
+import {createHandler, validateRuntimeScope} from '../src/handle-event.mjs';
 import {createAdapter} from '../src/adapter.mjs';
 
 const instance = 'chmln__sd.87d1ba5';
@@ -176,6 +176,9 @@ test('default startup bindings cannot redirect events or receive another reposit
   await assert.rejects(() => handle(event, {...workspace, WORK_REPO_OWNER: ''}), /workspace does not match/);
   await assert.rejects(() => handle(event, {...workspace, MINING_AGENT_REPOSITORY: 'other/lab'}), /workspace does not match/);
   await assert.rejects(() => handle(event, {...scopeOnly, DEVSTAR_AGENT_SCOPE_REPO_ID: ''}), /explicit repository scope/);
+  await assert.rejects(() => handle(event, {...workspace, DEVSTAR_AGENT_SCOPE_KIND: 'global', DEVSTAR_AGENT_SCOPE_REPO_ID: ''}), /explicit repository scope/);
+  const inferred = validateRuntimeScope({WORK_REPO_ID: '12', WORK_REPO_OWNER: 'owner', WORK_REPO_NAME: 'mining-lab'});
+  assert.deepEqual(inferred, {id: '12', name: 'owner/mining-lab'});
   await assert.rejects(() => handle(event, {...workspace, AGENT_REPO_PATH: 'relative'}), /absolute persistent/);
 });
 
@@ -377,7 +380,7 @@ test('native Agent Team delivery links exactly once before closing the mining ta
   const delivered = {...event, delivery_id: taskID, body: {
     command: '/mine', instruction: '探测 ProgramBench 的 sd。', source: 'agent_command',
     source_event: 'issue_comment', capability: 'requirements-mining', issue: {number: 2},
-    runtime_task: {version: 'agent-events/v1', phase: 'native', task_id: taskID, context_sha256: 'fixture',
+    task: {version: 'agent-task/v1', phase: 'native', task_id: taskID, context_sha256: 'fixture',
       repository: {base_revision: 'a'.repeat(40)}}}};
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -403,7 +406,7 @@ test('native Agent Team delivery links exactly once before closing the mining ta
     }
     if (route.endsWith('/19/ack')) {
       assert.ok(payload.summary.includes(issueURL));
-      assert.equal(payload.result?.version, 'agent-events/v1');
+      assert.equal(payload.result?.version, 'agent-task/v1');
       assert.equal(payload.result.result_comment_id, 92);
       assert.equal(payload.result.status, 'completed');
       assert.equal(payload.result.data.issue_number, 7);

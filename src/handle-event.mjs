@@ -99,8 +99,14 @@ function lookupInstance(body, known, aliases, source) {
 const needInput = summary => ({status: 'input_required', summary, result: {status: 'input_required'}});
 
 export function validateRuntimeScope(env) {
-  const id = String(env.DEVSTAR_AGENT_SCOPE_REPO_ID ?? '');
-  if (env.DEVSTAR_AGENT_SCOPE_KIND !== 'repository' || !positiveInt(id)) {
+  const scopeKind = String(env.DEVSTAR_AGENT_SCOPE_KIND ?? '').trim();
+  const explicitID = String(env.DEVSTAR_AGENT_SCOPE_REPO_ID ?? '').trim();
+  const workID = String(env.WORK_REPO_ID ?? '').trim();
+  const id = scopeKind ? explicitID : (explicitID || workID);
+  if ((scopeKind && scopeKind !== 'repository') || !positiveInt(id)) {
+    throw new Error('Mining requires an explicit repository scope');
+  }
+  if (!scopeKind && !positiveInt(workID)) {
     throw new Error('Mining requires an explicit repository scope');
   }
   const legacyName = env.MINING_AGENT_REPOSITORY;

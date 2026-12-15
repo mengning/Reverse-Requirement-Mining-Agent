@@ -13,7 +13,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const env = process.env;
   if (env.MINING_EXECUTION_BACKEND && env.MINING_EXECUTION_BACKEND !== 'docker')
     throw Error('Only the official ProgramBench execution backend is supported');
-  validateRuntimeScope(env);
+  const scope = validateRuntimeScope(env);
   const runtime = env.DEVSTAR_AGENT_RUNTIME_PATH
     ? pathToFileURL(path.resolve(env.DEVSTAR_AGENT_RUNTIME_PATH, 'src') + path.sep)
     : new URL('../.devstar/agent-runtime/src/', import.meta.url);
@@ -37,5 +37,11 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop);
   await runDevstarAgent({signal: controller.signal, handleEvent: createAdapter({
     catalog, pipeline: runOfficialPipeline, postResult, signal: controller.signal,
-  })}, {...env, DEVSTAR_TASK_CONTRACT: 'agent-task/v1', DEVSTAR_EXECUTION_MODE: 'one-shot'});
+  })}, {
+    ...env,
+    DEVSTAR_AGENT_SCOPE_KIND: 'repository',
+    DEVSTAR_AGENT_SCOPE_REPO_ID: scope.id,
+    DEVSTAR_TASK_CONTRACT: 'agent-task/v1',
+    DEVSTAR_EXECUTION_MODE: 'one-shot',
+  });
 }
