@@ -129,7 +129,10 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
   }
   return async function handleEvent(event, env) {
     const body = event.body ?? {};
-    const task = body.task;
+    const strippedTask = event.__devstarTask && typeof event.__devstarTask.instruction === 'string' && event.__devstarTask.source
+      ? event.__devstarTask
+      : undefined;
+    const task = body.task ?? strippedTask;
     const {id: repoID, name: boundName} = validateRuntimeScope(env);
     // The Runtime supplies the repository on the event envelope, not in the instruction.
     const repository = event.repository?.full_name;
@@ -137,14 +140,19 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
         (boundName && repository !== boundName) || !positiveInt(event.event_id)) {
       throw new Error('Mining requires an event from the bound repository');
     }
-    if (task && (task.version !== 'agent-task/v1' || task.id !== event.delivery_id ||
+    const taskID = task?.id ?? task?.task_id;
+    if (task && (task.version !== 'agent-task/v1' || taskID !== event.delivery_id ||
         typeof task.instruction !== 'string' || !task.instruction.trim() || !task.source)) {
       return needInput('无法确认受委托的挖掘任务。未运行探测或建单。');
     }
     const taskIssue = task?.source.issue;
-    const chat = task ? body.source === 'chatbot_tool' && Boolean(String(body.chat_run_id ?? '').trim()) : isChatDelegation(body);
+    const taskIssueNumber = taskIssue?.number ?? task?.source.issue_number;
+    const chat = task
+      ? (body.source === 'chatbot_tool' || (!task.source.type && body.source === 'agent_command' && !body.pull_request)) &&
+        Boolean(String(body.chat_run_id ?? '').trim())
+      : isChatDelegation(body);
     if (!chat && (body.pull_request || body.issue?.pull_request || task?.source.type === 'pull_request' ||
-        task?.source.pull_request || taskIssue?.pull_request)) {
+        task?.source.pull_request || taskIssue?.pull_request || body.source_event === 'pull_request_comment')) {
       return needInput('请从挖掘任务工单或仓库 ChatBot 发起需求挖掘，不在 PR 上执行。');
     }
 
@@ -153,13 +161,17 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
       throw new Error('Expected a trusted DevStar origin');
     }
     const credential = event.credentials?.service_account?.token;
-    const issueDelegation = task ? !chat && task.source.type === 'issue' && positiveInt(taskIssue?.number) &&
-      task.source.source_event === 'issue_comment' : isIssueDelegation(body) || isManualIssueDelegation(body);
+    const issueDelegation = task
+      ? !chat && positiveInt(taskIssueNumber) && (
+        (task.source.type === 'issue' && task.source.source_event === 'issue_comment') ||
+        (!task.source.type && (body.source_event === 'issue_comment' || !body.source_event))
+      )
+      : isIssueDelegation(body) || isManualIssueDelegation(body);
     if (task && (!chat && !issueDelegation || issueDelegation && body.issue?.number != null &&
-        Number(body.issue.number) !== Number(taskIssue.number))) {
+        Number(body.issue.number) !== Number(taskIssueNumber))) {
       return needInput('无法确认挖掘任务的来源。未运行探测或建单。');
     }
-    const sourceNumber = chat ? null : task ? taskIssue?.number : body.issue?.number;
+    const sourceNumber = chat ? null : task ? taskIssueNumber : body.issue?.number;
     let source;
     if (positiveInt(sourceNumber)) {
       if (!String(credential ?? '').trim()) throw new Error('The delegated event has no service-account credential');

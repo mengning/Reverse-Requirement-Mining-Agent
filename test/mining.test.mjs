@@ -582,3 +582,27 @@ test('forwards scoped user instruction into childEnv.MINING_SCOPE and bounds len
   await handle({...event, event_id: 27, body: {command: `/mine ${gron}`}}, opts);
   assert.equal(scopes[1], 'fallback-scope');
 });
+
+test('handles DevStar native-result stripped __devstarTask with task_id and source.issue_number for issue and ChatBot', async () => {
+  const gron = 'tomnomnom__gron.88a6234';
+  const calls = [];
+  const handle = createHandler({catalog: [instance, gron],
+    readIssue: async () => ({number: 19, title: '需求挖掘任务：sd', body: `请测 ProgramBench 官方样例 sd。`}),
+    pipeline: async (id, _state, _repo, options) => {
+      calls.push({id, resultOnly: options.resultOnly, sourceIssue: options.sourceIssue});
+      return options.resultOnly ? {report: {body: '## 报告\nok'}} : {number: 33, issue_url: origin + '/' + repository + '/issues/33'};
+    },
+  });
+  const opts = {...env, MINING_AGENT_STATE_DIR: os.tmpdir()};
+  const issueEvent = {...event, delivery_id: 'agent-native-19', body: {source: 'agent_command', source_event: 'issue_comment', issue: {number: 19}}};
+  Object.defineProperty(issueEvent, '__devstarTask', {value: {version: 'agent-task/v1', phase: 'native', task_id: 'agent-native-19', instruction: '请探测 ProgramBench 官方样例 sd 并产出新需求工单。', source: {issue_number: 19, content_version: 1, comment_id: 7749}}, enumerable: false});
+  const issueOut = await handle(issueEvent, opts);
+  assert.equal(issueOut.result.issue_number, 33);
+  assert.deepEqual(calls[0], {id: instance, resultOnly: false, sourceIssue: 19});
+
+  const chatEvent = {...event, event_id: 28, delivery_id: 'chat-run-1', body: {source: 'agent_command', chat_run_id: 'run-1', chat_session_id: 'sess-1'}};
+  Object.defineProperty(chatEvent, '__devstarTask', {value: {version: 'agent-task/v1', phase: 'native', task_id: 'chat-run-1', instruction: '请调用需求挖掘 Agent 探索 ProgramBench 官方样例 gron，只返回结果，本次不创建 Issue。', source: {issue_number: 0, content_version: 0, comment_id: 0}}, enumerable: false});
+  const chatOut = await handle(chatEvent, opts);
+  assert.equal(chatOut.result.status, 'completed');
+  assert.deepEqual(calls[1], {id: gron, resultOnly: true, sourceIssue: undefined});
+});
