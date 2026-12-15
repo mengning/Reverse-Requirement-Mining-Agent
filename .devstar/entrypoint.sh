@@ -88,6 +88,9 @@ export DEVSTAR_AGENT_RUNTIME_PATH
 export OPENJIUWEN_API_KEY="${OPENJIUWEN_API_KEY:-${LLM_API_KEY:-}}"
 export OPENJIUWEN_API_BASE="${OPENJIUWEN_API_BASE:-${LLM_BASE_URL:-}}"
 export OPENJIUWEN_MODEL="${OPENJIUWEN_MODEL:-${LLM_MODEL:-}}"
+if [ -z "${DEVSTAR_PUBLIC_ORIGIN:-}" ] && [ "$(git -c safe.directory="$agent_repo_path" -C "$agent_repo_path" config --local --bool devstar.usePublicOrigin 2>/dev/null || :)" = true ]; then
+  DEVSTAR_PUBLIC_ORIGIN=https://devstar.cn
+fi
 if [ -n "${DEVSTAR_PUBLIC_ORIGIN:-}" ]; then
   export SELF_URL="$DEVSTAR_PUBLIC_ORIGIN" DEVSTAR_PLATFORM_URL="$DEVSTAR_PUBLIC_ORIGIN"
 fi
