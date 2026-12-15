@@ -272,6 +272,7 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
     '用官方 gron 样例测一下单色 JSON 转换，把结果建成中文需求工单。',
     '用官方 `gron` 示例实测。',
     '测一下 gron，把结果建成中文需求工单。',
+    '挖掘一下 gron 的单色转换，整理成需求工单。',
   ]) {
     assert.equal((await handle({...event, body: {...body, instruction}}, options)).result.issue_number, 7);
   }
@@ -286,7 +287,7 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
   ]) {
     assert.equal((await handle({...event, body: {...body, instruction}}, options)).status, 'input_required');
   }
-  assert.equal(calls, 6);
+  assert.equal(calls, 7);
 });
 
 test('a pre-publication failure preserves diagnostics and permits one successful replay', async t => {
@@ -540,6 +541,7 @@ test('issue and ChatBot use the same publication path; only the opted-in task is
   assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
   for (const [i, example] of [
     '请回贴新工单链接，不要关闭本任务单。', '请回贴新工单链接后关闭新需求工单。',
+    '是否建单后关闭本工单？', '不要关闭本工单。建单后关闭本工单。',
     closeRequest + '暂时不要关闭本单。', '> ' + closeRequest,
     '```text\n' + closeRequest + '\n```', '是否应该回贴新工单链接后关闭本任务单？',
   ].entries()) {
@@ -547,6 +549,9 @@ test('issue and ChatBot use the same publication path; only the opted-in task is
     await handle({...event, event_id: 25 + i, body: issue}, opts);
     assert.deepEqual(trace.splice(0), ['GET', 'publish'], example);
   }
+  issueBody = '测一下 gron。建单后关闭本工单。';
+  await handle({...event, event_id: 44, body: issue}, opts);
+  assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
 });
 
 test('unsupported runtime will not silently fall back to model-generated arguments', async () => {

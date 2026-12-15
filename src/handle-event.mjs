@@ -39,6 +39,7 @@ function authorizesSourceClosure(source) {
   const prose = source.body.replace(/^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}\1[ \t]*\r?$|(?![\s\S]))/gmu, '')
     .replace(/^(?:[ \t]*>| {4}|\t).*$/gmu, '');
   if (/(?:不(?:要|得|必|用|能|可|应|需)?|别|禁止|勿|暂缓|暂不)(?:再|自动|立即|直接)?关(?:闭|单)|保持(?:本单|本工单|本任务单)?开启/u.test(prose)) return false;
+  if (/(?:^|[。；;！!\n])[ \t]*(?:请)?(?:建单|创建新需求工单|发布新需求工单)后[，, \t]*(?:请)?关闭(?:本|原)(?:任务单|工单|单)[。！!]?[ \t]*$/mu.test(prose)) return true;
   if (/^(?:本单|本工单)(?:仅用于|只用于)需求挖掘[。；;]\s*(?:需求工单|新需求工单)(?:创建|发布|交付)后关闭本(?:工)?单[。！!]?\s*$/mu.test(prose)) return true;
   return /(?:^|[。；;！!\n])[ \t]*(?:请)?(?:回贴|回帖|回填|贴回|回复)(?:新需求工单|新工单|需求工单)(?:的)?链接(?:之)?后[，, \t]*(?:再)?关闭(?:本|原)(?:任务单|工单|单)[。！!]?(?=[ \t]*(?:\r?$|[。！!]))/mu.test(prose);
 }
@@ -57,7 +58,7 @@ function lookupInstruction(instruction, supplemental, known, aliases, name) {
   const names = new Set(mentions.map(m => m[1].toLowerCase().replace(/\.$/, '')));
   if (!names.size) {
     // A short request still has an explicit subject; never infer it from the page or repo name.
-    const plain = [...context.matchAll(/(?:测一下|测试一下|实测|探测|跑一下|测试)[ \t]*`?([A-Za-z0-9][A-Za-z0-9._-]*)`?/gu)];
+    const plain = [...context.matchAll(/(?:测一下|测试一下|实测|探测|跑一下|测试|挖掘一下|挖掘)[ \t]*`?([A-Za-z0-9][A-Za-z0-9._-]*)`?/gu)];
     if (plain.some(m => alternativeName.test(context.slice(m.index + m[0].length)))) return {};
     for (const m of plain) names.add(m[1].toLowerCase().replace(/\.$/, ''));
   }
