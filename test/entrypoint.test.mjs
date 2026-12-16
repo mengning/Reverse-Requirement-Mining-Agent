@@ -56,7 +56,8 @@ test("the DevStar template builds the same official runner as the CLI and CI", a
   assert.match(dockerfile, /^FROM docker:.*-cli@sha256:[a-f0-9]{64} AS docker-cli/m);
   assert.match(dockerfile, /COPY --from=docker-cli \/usr\/local\/bin\/docker \/usr\/local\/bin\/docker/);
   assert.doesNotMatch(dockerfile, /apt-get install.*docker\.io/);
-  assert.match(dockerfile, /COPY mining\/requirements-baseline\.txt/);
+  assert.match(dockerfile, /COPY mining\/requirements-mining\.txt/);
+  assert.match(dockerfile, /--no-deps --no-compile mini-swe-agent==2\.4\.6[\s\S]*load_all_instances/);
   assert.match(dockerfile, /pip==26\.0\.1[\s\S]*pip -r \/tmp\/mining-requirements\.txt --resume-retries 5[\s\S]*pip check[\s\S]*COPY \. \./);
   assert.equal(dockerfile.match(/id=devstar-mining-pip-cn,/g)?.length, 2);
   assert.match(dockerfile, /ENV MINING_PYTHON=\/opt\/programbench\/bin\/python/);
