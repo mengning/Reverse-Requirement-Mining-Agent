@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import {spawnSync} from "node:child_process";
-import {readFile} from "node:fs/promises";
+import {execFileSync, spawnSync} from "node:child_process";
+import {mkdir, mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import test from "node:test";
 import {fileURLToPath} from "node:url";
 
@@ -51,12 +53,39 @@ test("the DevStar template builds the same official runner as the CLI and CI", a
   const config = JSON.parse(await readFile(new URL("../.devstar/devcontainer.json", import.meta.url), "utf8"));
   const dockerfile = await readFile(new URL("../.devstar/Dockerfile", import.meta.url), "utf8");
   assert.deepEqual(config.build, {dockerfile: "Dockerfile", context: ".."});
-  assert.equal(dockerfile.match(/^FROM /gm)?.length, 1);
-  assert.match(dockerfile, /apt-get install.*docker\.io/);
+  assert.match(dockerfile, /^FROM docker:.*-cli@sha256:[a-f0-9]{64} AS docker-cli/m);
+  assert.match(dockerfile, /COPY --from=docker-cli \/usr\/local\/bin\/docker \/usr\/local\/bin\/docker/);
+  assert.doesNotMatch(dockerfile, /apt-get install.*docker\.io/);
   assert.match(dockerfile, /COPY mining\/requirements-baseline\.txt/);
   assert.match(dockerfile, /pip install --no-cache-dir -r \/tmp\/mining-requirements\.txt/);
   assert.match(dockerfile, /ENV MINING_PYTHON=\/opt\/programbench\/bin\/python/);
   assert.match(dockerfile, /ENTRYPOINT.*\.devstar\/entrypoint\.sh/);
+});
+
+test("initializing an empty runtime checkout preserves the template origin", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "mining-checkout-"));
+  t.after(() => rm(dir, {recursive: true, force: true}));
+  const git = (...args) => execFileSync("git", args, {cwd: dir, encoding: "utf8", windowsHide: true}).trim();
+  git("init", "-q");
+  git("remote", "add", "origin", "https://example.org/mining.git");
+  git("init", "-q", "-b", "main", "runtime");
+  await mkdir(join(dir, "runtime/bootstrap"));
+  await writeFile(join(dir, "runtime/bootstrap/entrypoint.sh"), "echo runtime-started\n");
+  git("-C", "runtime", "add", "bootstrap");
+  git("-C", "runtime", "-c", "user.name=test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture");
+  const ref = git("-C", "runtime", "rev-parse", "HEAD");
+  await mkdir(join(dir, ".devstar/agent-runtime"), {recursive: true});
+  await writeFile(join(dir, ".gitmodules"), '[submodule ".devstar/agent-runtime"]\npath = .devstar/agent-runtime\nurl = ./runtime\n');
+  git("add", ".gitmodules");
+  git("update-index", "--add", "--cacheinfo", "160000", ref, ".devstar/agent-runtime");
+  const sh = process.platform === "win32" ? join(process.env.ProgramFiles, "Git/bin/sh.exe") : "sh";
+  const source = (await readFile(entrypointPath, "utf8")).replaceAll("\r", "");
+  const output = execFileSync(sh, ["-c", 'export DEVSTAR_AGENT_RUNTIME_URL="$PWD/runtime"\n' + source],
+    {cwd: dir, encoding: "utf8", windowsHide: true, env: {...process.env, GIT_ALLOW_PROTOCOL: "file",
+      AGENT_REPO_PATH: ".", DEVSTAR_AGENT_RUNTIME_BRANCH: "main", DEVSTAR_AGENT_RUNTIME_PATH: ".devstar/agent-runtime"}});
+  assert.match(output, /runtime-started/);
+  assert.equal(git("-C", ".devstar/agent-runtime", "rev-parse", "HEAD"), ref);
+  assert.equal(git("remote", "get-url", "origin"), "https://example.org/mining.git");
 });
 
 test("removed execution modes fail instead of silently running the official runner", () => {

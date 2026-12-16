@@ -27,7 +27,9 @@ function isManualIssueDelegation(body) {
 }
 
 function isChatDelegation(body) {
-  return ((body.source === 'chatbot_tool' && body.agent_capability_id === 'requirements-mining') ||
+  const card = positiveInt(body.agent_card_id) && body.chat_session_id &&
+    !body.agent_capability_id && !body.capability && !body.issue && !body.issue_number;
+  return ((body.source === 'chatbot_tool' && (body.agent_capability_id === 'requirements-mining' || card)) ||
     (body.source === 'agent_command' && body.capability === 'requirements-mining')) &&
     Boolean(String(body.chat_run_id ?? '').trim()) && !body.pull_request;
 }
@@ -37,6 +39,7 @@ function authorizesSourceClosure(source) {
   const prose = source.body.replace(/^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}\1[ \t]*\r?$|(?![\s\S]))/gmu, '')
     .replace(/^(?:[ \t]*>| {4}|\t).*$/gmu, '');
   if (/(?:不(?:要|得|必|用|能|可|应|需)?|别|禁止|勿|暂缓|暂不)(?:再|自动|立即|直接)?关(?:闭|单)|保持(?:本单|本工单|本任务单)?开启/u.test(prose)) return false;
+  if (/(?:^|[。；;！!\n])[ \t]*(?:请)?(?:建单|创建新需求工单|发布新需求工单)后[，, \t]*(?:请)?关闭(?:本|原)(?:任务单|工单|单)[。！!]?[ \t]*$/mu.test(prose)) return true;
   if (/^(?:本单|本工单)(?:仅用于|只用于)需求挖掘[。；;]\s*(?:需求工单|新需求工单)(?:创建|发布|交付)后关闭本(?:工)?单[。！!]?\s*$/mu.test(prose)) return true;
   return /(?:^|[。；;！!\n])[ \t]*(?:请)?(?:回贴|回帖|回填|贴回|回复)(?:新需求工单|新工单|需求工单)(?:的)?链接(?:之)?后[，, \t]*(?:再)?关闭(?:本|原)(?:任务单|工单|单)[。！!]?(?=[ \t]*(?:\r?$|[。！!]))/mu.test(prose);
 }
@@ -55,7 +58,7 @@ function lookupInstruction(instruction, supplemental, known, aliases, name) {
   const names = new Set(mentions.map(m => m[1].toLowerCase().replace(/\.$/, '')));
   if (!names.size) {
     // A short request still has an explicit subject; never infer it from the page or repo name.
-    const plain = [...context.matchAll(/(?:测一下|测试一下|实测|探测|跑一下|测试)[ \t]*`?([A-Za-z0-9][A-Za-z0-9._-]*)`?/gu)];
+    const plain = [...context.matchAll(/(?:测一下|测试一下|实测|探测|跑一下|测试|挖掘一下|挖掘)[ \t]*`?([A-Za-z0-9][A-Za-z0-9._-]*)`?/gu)];
     if (plain.some(m => alternativeName.test(context.slice(m.index + m[0].length)))) return {};
     for (const m of plain) names.add(m[1].toLowerCase().replace(/\.$/, ''));
   }
@@ -73,6 +76,10 @@ function lookupName(name, aliases) {
 function lookupInstance(body, known, aliases, source) {
   const manual = isManualIssueDelegation(body);
   const original = String(body.command ?? '').trim();
+  const chatText = String(body.instruction ?? '').trim();
+  if (isChatDelegation(body) && chatText && (!original || original === chatText)) {
+    return lookupInstruction(chatText, [body.user_input], known, aliases);
+  }
   const command = manual && !original.startsWith('/') ? '/mine' : original;
   const parts = command.split(/\s+/);
   if (parts[0] !== '/mine') return {};
@@ -99,8 +106,14 @@ function lookupInstance(body, known, aliases, source) {
 const needInput = summary => ({status: 'input_required', summary, result: {status: 'input_required'}});
 
 export function validateRuntimeScope(env) {
-  const id = String(env.DEVSTAR_AGENT_SCOPE_REPO_ID ?? '');
-  if (env.DEVSTAR_AGENT_SCOPE_KIND !== 'repository' || !positiveInt(id)) {
+  const scopeKind = String(env.DEVSTAR_AGENT_SCOPE_KIND ?? '').trim();
+  const explicitID = String(env.DEVSTAR_AGENT_SCOPE_REPO_ID ?? '').trim();
+  const workID = String(env.WORK_REPO_ID ?? '').trim();
+  const id = scopeKind ? explicitID : (explicitID || workID);
+  if ((scopeKind && scopeKind !== 'repository') || !positiveInt(id)) {
+    throw new Error('Mining requires an explicit repository scope');
+  }
+  if (!scopeKind && !positiveInt(workID)) {
     throw new Error('Mining requires an explicit repository scope');
   }
   const legacyName = env.MINING_AGENT_REPOSITORY;
@@ -123,7 +136,10 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
   }
   return async function handleEvent(event, env) {
     const body = event.body ?? {};
-    const task = body.task;
+    const strippedTask = event.__devstarTask && typeof event.__devstarTask.instruction === 'string' && event.__devstarTask.source
+      ? event.__devstarTask
+      : undefined;
+    const task = body.task ?? strippedTask;
     const {id: repoID, name: boundName} = validateRuntimeScope(env);
     // The Runtime supplies the repository on the event envelope, not in the instruction.
     const repository = event.repository?.full_name;
@@ -131,14 +147,19 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
         (boundName && repository !== boundName) || !positiveInt(event.event_id)) {
       throw new Error('Mining requires an event from the bound repository');
     }
-    if (task && (task.version !== 'agent-task/v1' || task.id !== event.delivery_id ||
+    const taskID = task?.id ?? task?.task_id;
+    if (task && (task.version !== 'agent-task/v1' || taskID !== event.delivery_id ||
         typeof task.instruction !== 'string' || !task.instruction.trim() || !task.source)) {
       return needInput('无法确认受委托的挖掘任务。未运行探测或建单。');
     }
     const taskIssue = task?.source.issue;
-    const chat = task ? body.source === 'chatbot_tool' && Boolean(String(body.chat_run_id ?? '').trim()) : isChatDelegation(body);
+    const taskIssueNumber = taskIssue?.number ?? task?.source.issue_number;
+    const chat = task
+      ? (body.source === 'chatbot_tool' || (!task.source.type && body.source === 'agent_command' && !body.pull_request)) &&
+        Boolean(String(body.chat_run_id ?? '').trim())
+      : isChatDelegation(body);
     if (!chat && (body.pull_request || body.issue?.pull_request || task?.source.type === 'pull_request' ||
-        task?.source.pull_request || taskIssue?.pull_request)) {
+        task?.source.pull_request || taskIssue?.pull_request || body.source_event === 'pull_request_comment')) {
       return needInput('请从挖掘任务工单或仓库 ChatBot 发起需求挖掘，不在 PR 上执行。');
     }
 
@@ -147,13 +168,17 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
       throw new Error('Expected a trusted DevStar origin');
     }
     const credential = event.credentials?.service_account?.token;
-    const issueDelegation = task ? !chat && task.source.type === 'issue' && positiveInt(taskIssue?.number) &&
-      task.source.source_event === 'issue_comment' : isIssueDelegation(body) || isManualIssueDelegation(body);
+    const issueDelegation = task
+      ? !chat && positiveInt(taskIssueNumber) && (
+        (task.source.type === 'issue' && task.source.source_event === 'issue_comment') ||
+        (!task.source.type && (body.source_event === 'issue_comment' || !body.source_event))
+      )
+      : isIssueDelegation(body) || isManualIssueDelegation(body);
     if (task && (!chat && !issueDelegation || issueDelegation && body.issue?.number != null &&
-        Number(body.issue.number) !== Number(taskIssue.number))) {
+        Number(body.issue.number) !== Number(taskIssueNumber))) {
       return needInput('无法确认挖掘任务的来源。未运行探测或建单。');
     }
-    const sourceNumber = chat ? null : task ? taskIssue?.number : body.issue?.number;
+    const sourceNumber = chat ? null : task ? taskIssueNumber : body.issue?.number;
     let source;
     if (positiveInt(sourceNumber)) {
       if (!String(credential ?? '').trim()) throw new Error('The delegated event has no service-account credential');

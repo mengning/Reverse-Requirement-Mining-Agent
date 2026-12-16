@@ -85,7 +85,7 @@ environment:
     - no-new-privileges
 model:
   model_kwargs:
-    max_tokens: 4096
+    max_tokens: 8192
   observation_template: |
     {% if output.exception_info %}<exception>{{ output.exception_info }}</exception>{% endif %}
     <returncode>{{ output.returncode }}</returncode>

@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {pathToFileURL} from 'node:url';
 import {runOfficialPipeline} from '../mining/official-run.mjs';
-import {createHandler} from '../src/handle-event.mjs';
+import {createHandler, validateRuntimeScope} from '../src/handle-event.mjs';
 import {createAdapter} from '../src/adapter.mjs';
 
 const instance = 'chmln__sd.87d1ba5';
@@ -99,6 +99,26 @@ test('teacher short input selects the official sample and explicit report-only m
   await assert.rejects(() => handle({...event, body: {...body, user_input: short}}, options), /其他程序或仓库/);
 });
 
+test('repository chat card accepts a plain instruction without a legacy command', async () => {
+  const gron = 'tomnomnom__gron.88a6234';
+  const body = {source: 'chatbot_tool', agent_card_id: 4, chat_session_id: 'session', chat_run_id: 'run',
+    instruction: '测试 gron。只返回结果，不创建工单。'};
+  let calls = 0;
+  const handle = createHandler({catalog: [gron], pipeline: async (target, _, repo, options) => {
+    assert.equal(target, gron);
+    assert.equal(options.resultOnly, true);
+    calls++;
+    return {report: {body: 'Observed exit 0'}};
+  }});
+  const run = overrides => handle({...event, body: {...body, ...overrides}}, {...env, MINING_AGENT_STATE_DIR: os.tmpdir()});
+  await run({});
+  await run({command: body.instruction});
+  for (const bad of [{chat_run_id: ''}, {agent_card_id: 0}, {agent_capability_id: 'spec'},
+                     {command: '/other'}, {chat_session_id: ''}]) await run(bad);
+  await assert.rejects(handle({...event, body, repository: {id: 13, full_name: repository}}, env));
+  assert.equal(calls, 2);
+});
+
 test('manual mention can use a named sample from its source Issue without repeating the name', async () => {
   const gron = 'tomnomnom__gron.88a6234';
   const body = {source: 'issue_comment', source_event: 'issue_comment', issue: {number: 4}, command: '你来决定'};
@@ -176,6 +196,9 @@ test('default startup bindings cannot redirect events or receive another reposit
   await assert.rejects(() => handle(event, {...workspace, WORK_REPO_OWNER: ''}), /workspace does not match/);
   await assert.rejects(() => handle(event, {...workspace, MINING_AGENT_REPOSITORY: 'other/lab'}), /workspace does not match/);
   await assert.rejects(() => handle(event, {...scopeOnly, DEVSTAR_AGENT_SCOPE_REPO_ID: ''}), /explicit repository scope/);
+  await assert.rejects(() => handle(event, {...workspace, DEVSTAR_AGENT_SCOPE_KIND: 'global', DEVSTAR_AGENT_SCOPE_REPO_ID: ''}), /explicit repository scope/);
+  const inferred = validateRuntimeScope({WORK_REPO_ID: '12', WORK_REPO_OWNER: 'owner', WORK_REPO_NAME: 'mining-lab'});
+  assert.deepEqual(inferred, {id: '12', name: 'owner/mining-lab'});
   await assert.rejects(() => handle(event, {...workspace, AGENT_REPO_PATH: 'relative'}), /absolute persistent/);
 });
 
@@ -249,6 +272,7 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
     '用官方 gron 样例测一下单色 JSON 转换，把结果建成中文需求工单。',
     '用官方 `gron` 示例实测。',
     '测一下 gron，把结果建成中文需求工单。',
+    '挖掘一下 gron 的单色转换，整理成需求工单。',
   ]) {
     assert.equal((await handle({...event, body: {...body, instruction}}, options)).result.issue_number, 7);
   }
@@ -263,7 +287,7 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
   ]) {
     assert.equal((await handle({...event, body: {...body, instruction}}, options)).status, 'input_required');
   }
-  assert.equal(calls, 6);
+  assert.equal(calls, 7);
 });
 
 test('a pre-publication failure preserves diagnostics and permits one successful replay', async t => {
@@ -377,7 +401,7 @@ test('native Agent Team delivery links exactly once before closing the mining ta
   const delivered = {...event, delivery_id: taskID, body: {
     command: '/mine', instruction: '探测 ProgramBench 的 sd。', source: 'agent_command',
     source_event: 'issue_comment', capability: 'requirements-mining', issue: {number: 2},
-    runtime_task: {version: 'agent-events/v1', phase: 'native', task_id: taskID, context_sha256: 'fixture',
+    task: {version: 'agent-task/v1', phase: 'native', task_id: taskID, context_sha256: 'fixture',
       repository: {base_revision: 'a'.repeat(40)}}}};
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -403,7 +427,7 @@ test('native Agent Team delivery links exactly once before closing the mining ta
     }
     if (route.endsWith('/19/ack')) {
       assert.ok(payload.summary.includes(issueURL));
-      assert.equal(payload.result?.version, 'agent-events/v1');
+      assert.equal(payload.result?.version, 'agent-task/v1');
       assert.equal(payload.result.result_comment_id, 92);
       assert.equal(payload.result.status, 'completed');
       assert.equal(payload.result.data.issue_number, 7);
@@ -517,6 +541,7 @@ test('issue and ChatBot use the same publication path; only the opted-in task is
   assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
   for (const [i, example] of [
     '请回贴新工单链接，不要关闭本任务单。', '请回贴新工单链接后关闭新需求工单。',
+    '是否建单后关闭本工单？', '不要关闭本工单。建单后关闭本工单。',
     closeRequest + '暂时不要关闭本单。', '> ' + closeRequest,
     '```text\n' + closeRequest + '\n```', '是否应该回贴新工单链接后关闭本任务单？',
   ].entries()) {
@@ -524,6 +549,9 @@ test('issue and ChatBot use the same publication path; only the opted-in task is
     await handle({...event, event_id: 25 + i, body: issue}, opts);
     assert.deepEqual(trace.splice(0), ['GET', 'publish'], example);
   }
+  issueBody = '测一下 gron。建单后关闭本工单。';
+  await handle({...event, event_id: 44, body: issue}, opts);
+  assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
 });
 
 test('unsupported runtime will not silently fall back to model-generated arguments', async () => {
@@ -578,4 +606,28 @@ test('forwards scoped user instruction into childEnv.MINING_SCOPE and bounds len
 
   await handle({...event, event_id: 27, body: {command: `/mine ${gron}`}}, opts);
   assert.equal(scopes[1], 'fallback-scope');
+});
+
+test('handles DevStar native-result stripped __devstarTask with task_id and source.issue_number for issue and ChatBot', async () => {
+  const gron = 'tomnomnom__gron.88a6234';
+  const calls = [];
+  const handle = createHandler({catalog: [instance, gron],
+    readIssue: async () => ({number: 19, title: '需求挖掘任务：sd', body: `请测 ProgramBench 官方样例 sd。`}),
+    pipeline: async (id, _state, _repo, options) => {
+      calls.push({id, resultOnly: options.resultOnly, sourceIssue: options.sourceIssue});
+      return options.resultOnly ? {report: {body: '## 报告\nok'}} : {number: 33, issue_url: origin + '/' + repository + '/issues/33'};
+    },
+  });
+  const opts = {...env, MINING_AGENT_STATE_DIR: os.tmpdir()};
+  const issueEvent = {...event, delivery_id: 'agent-native-19', body: {source: 'agent_command', source_event: 'issue_comment', issue: {number: 19}}};
+  Object.defineProperty(issueEvent, '__devstarTask', {value: {version: 'agent-task/v1', phase: 'native', task_id: 'agent-native-19', instruction: '请探测 ProgramBench 官方样例 sd 并产出新需求工单。', source: {issue_number: 19, content_version: 1, comment_id: 7749}}, enumerable: false});
+  const issueOut = await handle(issueEvent, opts);
+  assert.equal(issueOut.result.issue_number, 33);
+  assert.deepEqual(calls[0], {id: instance, resultOnly: false, sourceIssue: 19});
+
+  const chatEvent = {...event, event_id: 28, delivery_id: 'chat-run-1', body: {source: 'agent_command', chat_run_id: 'run-1', chat_session_id: 'sess-1'}};
+  Object.defineProperty(chatEvent, '__devstarTask', {value: {version: 'agent-task/v1', phase: 'native', task_id: 'chat-run-1', instruction: '请调用需求挖掘 Agent 探索 ProgramBench 官方样例 gron，只返回结果，本次不创建 Issue。', source: {issue_number: 0, content_version: 0, comment_id: 0}}, enumerable: false});
+  const chatOut = await handle(chatEvent, opts);
+  assert.equal(chatOut.result.status, 'completed');
+  assert.deepEqual(calls[1], {id: gron, resultOnly: true, sourceIssue: undefined});
 });

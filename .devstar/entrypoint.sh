@@ -51,7 +51,8 @@ update_runtime() {
   if git -C "$agent_repo_path" rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
     [ -f "$agent_repo_path/.gitmodules" ]; then
     git -C "$agent_repo_path" submodule sync -- "$runtime_rel"
-    if git -C "$runtime_path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    # Before submodule init, Git in an empty directory resolves the parent repo.
+    if [ -e "$runtime_path/.git" ] && git -C "$runtime_path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       runtime_git -C "$runtime_path" remote set-url origin "$runtime_url"
     fi
     runtime_git -C "$agent_repo_path" \
@@ -84,6 +85,16 @@ update_runtime
 DEVSTAR_AGENT_RUNTIME_PATH="$runtime_path"
 export DEVSTAR_AGENT_RUNTIME_PATH
 
+# DevStar's repository model settings are the fallback for the adapter.
+export OPENJIUWEN_API_KEY="${OPENJIUWEN_API_KEY:-${LLM_API_KEY:-}}"
+export OPENJIUWEN_API_BASE="${OPENJIUWEN_API_BASE:-${LLM_BASE_URL:-}}"
+export OPENJIUWEN_MODEL="${OPENJIUWEN_MODEL:-${LLM_MODEL:-}}"
+if [ -z "${DEVSTAR_PUBLIC_ORIGIN:-}" ] && [ "$(git -c safe.directory="$agent_repo_path" -C "$agent_repo_path" config --local --bool devstar.usePublicOrigin 2>/dev/null || :)" = true ]; then
+  DEVSTAR_PUBLIC_ORIGIN=https://devstar.cn
+fi
+if [ -n "${DEVSTAR_PUBLIC_ORIGIN:-}" ]; then
+  export SELF_URL="$DEVSTAR_PUBLIC_ORIGIN" DEVSTAR_PLATFORM_URL="$DEVSTAR_PUBLIC_ORIGIN"
+fi
 ADAPTER_CMD="${ADAPTER_CMD:-node src/adapter.mjs}"
 AGENT_LAUNCH_KIND="${AGENT_LAUNCH_KIND:-subscription_service}"
 AGENT_REQUIREMENTS_ALPINE="${AGENT_REQUIREMENTS_ALPINE:-}"
