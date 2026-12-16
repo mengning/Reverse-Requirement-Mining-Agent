@@ -7,7 +7,10 @@ RUN apt-get -o APT::Update::Error-Mode=any update && apt-get install -y --no-ins
 
 WORKDIR /workspace
 COPY mining/requirements-baseline.txt /tmp/mining-requirements.txt
-RUN python3 -m venv /opt/programbench && /opt/programbench/bin/pip install --no-cache-dir -r /tmp/mining-requirements.txt --timeout 120 --retries 3
+# Bookworm's bundled pip cannot resume an interrupted wheel download.
+RUN python3 -m venv /opt/programbench && /opt/programbench/bin/pip install --no-cache-dir --timeout 180 --retries 3 pip==26.0.1
+RUN --mount=type=cache,id=devstar-mining-pip,target=/root/.cache/pip,sharing=locked \
+    /opt/programbench/bin/pip install -r /tmp/mining-requirements.txt --timeout 180 --retries 3 --resume-retries 5
 ENV MINING_PYTHON=/opt/programbench/bin/python
 COPY . .
 
