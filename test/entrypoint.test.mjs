@@ -57,10 +57,26 @@ test("the DevStar template builds the same official runner as the CLI and CI", a
   assert.match(dockerfile, /COPY --from=docker-cli \/usr\/local\/bin\/docker \/usr\/local\/bin\/docker/);
   assert.doesNotMatch(dockerfile, /apt-get install.*docker\.io/);
   assert.match(dockerfile, /COPY mining\/requirements-baseline\.txt/);
-  assert.match(dockerfile, /pip==26\.0\.1[\s\S]*pip install -r \/tmp\/mining-requirements\.txt .*--resume-retries 5/);
-  assert.match(dockerfile, /for attempt in 1 2; do[\s\S]*&& exit 0;[\s\S]*\[ "\$attempt" = 1 \] \|\| exit 1;/);
+  assert.match(dockerfile, /pip==26\.0\.1[\s\S]*pip -r \/tmp\/mining-requirements\.txt --resume-retries 5[\s\S]*pip check[\s\S]*COPY \. \./);
+  assert.equal(dockerfile.match(/id=devstar-mining-pip-cn,/g)?.length, 2);
   assert.match(dockerfile, /ENV MINING_PYTHON=\/opt\/programbench\/bin\/python/);
   assert.match(dockerfile, /ENTRYPOINT.*\.devstar\/entrypoint\.sh/);
+});
+
+test("build uses a single mirror per attempt and fails closed after PyPI", async () => {
+  const sh = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "sh";
+  const script = await readFile(new URL("../.devstar/install-deps.sh", import.meta.url), "utf8");
+  const docker = await readFile(new URL("../.devstar/Dockerfile", import.meta.url), "utf8");
+  const primary = docker.match(/^ARG MINING_INDEX_URL=(\S+)/m)[1];
+  const indexes = [primary, "https://mirrors.aliyun.com/pypi/simple", "https://pypi.org/simple"];
+  for (const hit of [0, 1, 2, 3]) {
+    const stub = 'mockpip() { echo "$@"; [ "$5" = "$HIT" ]; }\n';
+    const result = spawnSync(sh, ["-c", stub + script.replaceAll("\r", ""), "test", "mockpip", "pip==26.0.1"],
+      {encoding: "utf8", env: {...process.env, MINING_INDEX_URL: primary, HIT: indexes[hit] ?? "none"}});
+    assert.equal(result.status, hit === 3 ? 1 : 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/), indexes.slice(0, hit + 1).map(index =>
+      "--isolated --disable-pip-version-check install --index-url " + index + " --timeout 30 --retries 2 pip==26.0.1"));
+  }
 });
 
 test("initializing an empty runtime checkout preserves the template origin", async t => {

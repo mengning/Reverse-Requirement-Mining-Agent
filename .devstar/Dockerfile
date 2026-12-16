@@ -6,16 +6,15 @@ RUN apt-get -o APT::Update::Error-Mode=any update && apt-get install -y --no-ins
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace
+COPY .devstar/install-deps.sh /tmp/install-deps.sh
+ARG MINING_INDEX_URL=https://mirrors.cloud.tencent.com/pypi/simple
+RUN --mount=type=cache,id=devstar-mining-pip-cn,target=/root/.cache/pip,sharing=locked \
+    python3 -m venv /opt/programbench && \
+    sh /tmp/install-deps.sh /opt/programbench/bin/pip pip==26.0.1
 COPY mining/requirements-baseline.txt /tmp/mining-requirements.txt
-# Bookworm's bundled pip cannot resume an interrupted wheel download.
-RUN python3 -m venv /opt/programbench && /opt/programbench/bin/pip install --no-cache-dir --timeout 180 --retries 3 pip==26.0.1
-# A truncated package index can fail resolution before wheel retries apply.
-RUN --mount=type=cache,id=devstar-mining-pip,target=/root/.cache/pip,sharing=locked \
-    for attempt in 1 2; do \
-      /opt/programbench/bin/pip install -r /tmp/mining-requirements.txt --timeout 180 --retries 3 --resume-retries 5 && exit 0; \
-      [ "$attempt" = 1 ] || exit 1; \
-      sleep 5; \
-    done
+RUN --mount=type=cache,id=devstar-mining-pip-cn,target=/root/.cache/pip,sharing=locked \
+    sh /tmp/install-deps.sh /opt/programbench/bin/pip -r /tmp/mining-requirements.txt --resume-retries 5 && \
+    /opt/programbench/bin/pip check
 ENV MINING_PYTHON=/opt/programbench/bin/python
 COPY . .
 
