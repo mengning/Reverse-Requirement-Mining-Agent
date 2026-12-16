@@ -51,7 +51,8 @@ update_runtime() {
   if git -C "$agent_repo_path" rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
     [ -f "$agent_repo_path/.gitmodules" ]; then
     git -C "$agent_repo_path" submodule sync -- "$runtime_rel"
-    if git -C "$runtime_path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    # Before submodule init, Git in an empty directory resolves the parent repo.
+    if [ -e "$runtime_path/.git" ] && git -C "$runtime_path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       runtime_git -C "$runtime_path" remote set-url origin "$runtime_url"
     fi
     runtime_git -C "$agent_repo_path" \
