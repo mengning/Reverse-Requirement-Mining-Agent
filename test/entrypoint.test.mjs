@@ -58,6 +58,7 @@ test("the DevStar template builds the same official runner as the CLI and CI", a
   assert.doesNotMatch(dockerfile, /apt-get install.*docker\.io/);
   assert.match(dockerfile, /COPY mining\/requirements-baseline\.txt/);
   assert.match(dockerfile, /pip==26\.0\.1[\s\S]*pip install -r \/tmp\/mining-requirements\.txt .*--resume-retries 5/);
+  assert.match(dockerfile, /for attempt in 1 2; do[\s\S]*&& exit 0;[\s\S]*\[ "\$attempt" = 1 \] \|\| exit 1;/);
   assert.match(dockerfile, /ENV MINING_PYTHON=\/opt\/programbench\/bin\/python/);
   assert.match(dockerfile, /ENTRYPOINT.*\.devstar\/entrypoint\.sh/);
 });
