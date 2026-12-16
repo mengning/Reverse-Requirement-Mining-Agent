@@ -1,4 +1,7 @@
 import io
+import hashlib
+import os
+from types import SimpleNamespace
 import json
 import sys
 import tarfile
@@ -26,6 +29,72 @@ def report():
 
 
 class ReportTest(unittest.TestCase):
+    def test_only_report_leaves_workspace(self):
+        env = SimpleNamespace(container_id="a"*64, config=SimpleNamespace(executable="docker"))
+        with tempfile.TemporaryDirectory() as tmp, patch.object(mining.subprocess, "run") as run:
+            dest = Path(tmp) / "submission.tar.gz"
+            run.return_value.stdout = b"x" * (mining.MAX_REPORT_BYTES + 1)
+            with self.assertRaises(ValueError):
+                mining.export_report(env, dest)
+            run.return_value.stdout = report().encode()
+            mining.export_report(env, dest)
+            self.assertNotIn("tar ", run.call_args.args[0][-1])
+            self.assertEqual(mining.read_report(dest.parent), report().encode())
+            self.assertFalse(dest.exists())
+
+    def test_large_legacy_submission(self):
+        instance = "chmln__sd.87d1ba5"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / instance
+            folder.mkdir()
+            dest = folder / "submission.tar.gz"
+            with tarfile.open(dest, "w:gz") as archive:
+                for name, data in [("executable", os.urandom(6*1024**2)), ("./"+mining.REPORT, report().encode())]:
+                    member = tarfile.TarInfo(name)
+                    member.size = len(data)
+                    archive.addfile(member, io.BytesIO(data))
+            self.assertGreater(dest.stat().st_size, 5*1024**2)
+            self.assertEqual(mining.read_report(folder), report().encode())
+            traj = json.dumps({"instance_id":instance, "info":{"exit_status":"Submitted"}, "messages":[
+                {"role":"assistant","extra":{"actions":[{"tool_call_id":"t","command":"./executable file # OBS-7"}]}},
+                {"role":"tool","tool_call_id":"t","extra":{"returncode":0},"content":"json.x = 1;"}]})
+            (root / "official-trajectory.json").write_text(traj)
+            (folder / f"{instance}.traj.json").write_text(traj)
+            before = mining.issue_from_result(instance, root)
+            issue = json.dumps(before, ensure_ascii=False, separators=(",", ":")).encode()
+            (root / "issue.json").write_bytes(issue)
+            (root / "official-pipeline.json").write_text(json.dumps({
+                "instance":instance, "issue_sha256":hashlib.sha256(issue).hexdigest()}))
+            (root / "publication.json").write_text("{}")
+            with self.assertRaises(ValueError):
+                mining.compact_published(root)
+            self.assertTrue(dest.exists())
+            (root / "publication.json").write_text('{"status":"created","number":1}')
+            mining.compact_published(root)
+            self.assertFalse(dest.exists())
+            self.assertFalse((folder / "executable").exists())
+            self.assertEqual(mining.issue_from_result(instance, root), before)
+            self.assertEqual(mining.read_report(folder), report().encode())
+
+    def test_cache_ownership(self):
+        ref, identity = "programbench/sample:v6", "sha256:"+"b"*64
+        with patch.object(mining.subprocess, "check_output") as check, patch.object(mining.subprocess, "run") as run:
+            check.side_effect = [identity, identity]
+            self.assertEqual(mining.acquire_reference(ref), (identity, False))
+            run.assert_not_called()
+            check.side_effect = ["", identity]
+            self.assertEqual(mining.acquire_reference(ref), (identity, True))
+            self.assertEqual(run.call_args.args[0], ["docker", "pull", "--quiet", ref])
+            run.reset_mock()
+            info = json.dumps([{"RepoTags":[ref]}])
+            check.side_effect = [info, "another-user", json.dumps([{"RepoTags":[ref,"other"]}]), info, ""]
+            mining.release_reference(ref, identity)
+            mining.release_reference(ref, identity)
+            run.assert_not_called()
+            mining.release_reference(ref, identity)
+            self.assertEqual(run.call_args.args[0], ["docker", "image", "rm", "--no-prune", identity])
+
     def issue(self, text=None, commands=("./executable file # OBS-7",), result_only=False,
               call_id="t", output="json.x = 1;"):
         with tempfile.TemporaryDirectory() as tmp:

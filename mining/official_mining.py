@@ -1,6 +1,7 @@
 """Run the upstream ProgramBench agent and prepare a normal issue draft."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,7 @@ ROOT = Path(__file__).resolve().parent
 REPORT = "requirements-mining.md"
 MAX_REPORT_BYTES = 30000
 MAX_TRAJECTORY_BYTES = 5 * 1024 * 1024
+MAX_LEGACY_BYTES = 512 * 1024 * 1024
 MAX_ISSUE_BODY_BYTES = 18 * 1024
 SECTIONS = ("程序定位与核心价值", "核心功能全景与覆盖矩阵", "核心行为详解与代表性样例",
             "关键边界、限制与未验证范围", "供下游 Spec 编写的结构化线索")
@@ -145,6 +147,48 @@ def preserve_trajectory(instance, output, env):
         target.write(data)
 
 
+def export_report(env, dest):
+    """mini-SWE 2.4.6 submission hook, scoped to this mining subprocess."""
+    cid = env.container_id
+    if not re.fullmatch(r"[0-9a-f]{12,64}", cid) or env.config.executable != "docker":
+        raise ValueError("无效的运行容器")
+    # No workspace archive, even inside the reference container or on failed runs.
+    cmd = f'test -f {REPORT} && test ! -L {REPORT} && head -c {MAX_REPORT_BYTES + 1} {REPORT}'
+    data = subprocess.run(["docker", "exec", "-w", "/workspace", cid, "sh", "-c", cmd],
+                          check=True, capture_output=True, timeout=30).stdout
+    if not data or len(data) > MAX_REPORT_BYTES:
+        raise ValueError("需求报告为空或过大")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with (dest.parent / REPORT).open("xb") as target:
+        target.write(data)
+
+
+def read_report(folder):
+    path = folder / REPORT
+    if path.is_symlink():
+        raise ValueError("不能从链接恢复报告")
+    if path.is_file():
+        with path.open("rb") as source:
+            return source.read(MAX_REPORT_BYTES + 1)
+    # Import legacy submissions without extracting or copying the workspace.
+    path = folder / "submission.tar.gz"
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_LEGACY_BYTES:
+        raise ValueError("旧归档缺失或过大")
+    data = None
+    with tarfile.open(path, "r|gz") as archive:
+        for member in archive:
+            if member.offset_data + member.size > 4 * MAX_LEGACY_BYTES:
+                raise ValueError("旧归档展开后过大")
+            if member.name not in (REPORT, "./" + REPORT):
+                continue
+            if data is not None or not member.isfile() or member.size > MAX_REPORT_BYTES:
+                raise ValueError("需求报告重复或过大")
+            data = archive.extractfile(member).read(MAX_REPORT_BYTES + 1)
+    if not data:
+        raise ValueError("需求报告缺失")
+    return data
+
+
 def issue_from_result(instance, directory, *, executable="executable", source_label="ProgramBench", result_only=False):
     folder = Path(directory) / instance
     trajectory = json.loads((folder / f"{instance}.traj.json").read_text(encoding="utf-8"))
@@ -152,7 +196,7 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
     if trajectory.get("instance_id") != instance or info.get("exit_status") != "Submitted":
         raise ValueError("官方运行器未成功完成，不能生成工单")
     if info.get("submission_copy_error"):
-        raise ValueError("工作区归档失败，不能生成工单")
+        raise ValueError("需求报告导出失败，不能生成工单")
     observations = []
     pending = []
     for message in trajectory.get("messages", []):
@@ -171,14 +215,10 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
               if confirmed_reference_result(command, code, output, executable) and REPORT not in command]
     if not direct:
         raise ValueError("运行轨迹没有可确认的直接程序调用，不能生成工单")
-    with tarfile.open(folder / "submission.tar.gz", "r:gz") as archive:
-        matches = [member for member in archive if member.name in (REPORT, "./" + REPORT)]
-        if len(matches) != 1 or not matches[0].isfile() or matches[0].size > MAX_REPORT_BYTES:
-            raise ValueError("需求报告缺失、重复或过大，不能生成工单")
-        report_file = archive.extractfile(matches[0])
-        if report_file is None:
-            raise ValueError("无法读取需求报告")
-        report = report_file.read(MAX_REPORT_BYTES + 1).decode("utf-8").strip()
+    data = read_report(folder)
+    if len(data) > MAX_REPORT_BYTES:
+        raise ValueError("需求报告过大")
+    report = data.decode("utf-8").strip()
     if not report or len(report.encode("utf-8")) > MAX_REPORT_BYTES:
         raise ValueError("需求报告为空或过大")
     labels = []
@@ -246,16 +286,78 @@ def prepare_issue(instance, output, reference, image_id, runner_version, *, rest
 def restore_completed(instance, output, source, reference, image_id, runner_version):
     """Recover a saved official submission after import failed; do not run inference."""
     folder = Path(source)
-    expected = (f"{instance}.traj.json", "submission.tar.gz")
-    if not folder.is_absolute() or folder.name != instance or not all(
-            (folder / name).is_file() and not (folder / name).is_symlink() and
-            (folder / name).stat().st_size <= MAX_TRAJECTORY_BYTES for name in expected):
+    traj = folder / f"{instance}.traj.json"
+    if (not folder.is_absolute() or folder.name != instance or folder.is_symlink()
+            or not traj.is_file() or traj.is_symlink() or traj.stat().st_size > MAX_TRAJECTORY_BYTES):
         raise ValueError("恢复材料不是受控官方运行产物")
+    data = read_report(folder)
+    if len(data) > MAX_REPORT_BYTES:
+        raise ValueError("需求报告过大")
     target = output / instance
     target.mkdir()
-    for name in expected:
-        shutil.copyfile(folder / name, target / name)
+    shutil.copyfile(traj, target / traj.name)
+    (target / REPORT).write_bytes(data)
     return prepare_issue(instance, output, reference, image_id, runner_version, restored=True)
+
+
+def compact_published(output):
+    """Explicit one-run migration. Never sweep arbitrary tarballs or unfinished runs."""
+    manifest = json.loads((output / "official-pipeline.json").read_bytes())
+    instance = manifest["instance"]
+    if not re.fullmatch(r"[A-Za-z0-9._-]+__[A-Za-z0-9._-]+\.[0-9a-f]{7,40}", instance):
+        raise ValueError("无效实例")
+    folder = output / instance
+    archive = folder / "submission.tar.gz"
+    receipt = json.loads((output / "publication.json").read_bytes())
+    issue = json.loads((output / "issue.json").read_bytes())
+    digest = hashlib.sha256(json.dumps(issue, ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+    if (folder.is_symlink() or receipt.get("status") != "created" or not receipt.get("number")
+            or manifest.get("issue_sha256") != digest or (folder / REPORT).exists()
+            or (folder / f"{instance}.traj.json").read_bytes() != (output / "official-trajectory.json").read_bytes()):
+        raise ValueError("无法确认已发布的原始运行材料")
+    original = archive.stat()
+    data = read_report(folder)
+    if not issue["body"].startswith(issue_from_result(instance, output)["body"]):
+        raise ValueError("原始报告与发布内容不一致")
+    with (folder / REPORT).open("xb") as target:
+        target.write(data)
+        target.flush()
+        os.fsync(target.fileno())
+    current = archive.stat()
+    if (read_report(folder) != data or not os.path.samestat(original, current)
+            or current.st_mtime_ns != original.st_mtime_ns or current.st_size != original.st_size):
+        raise ValueError("报告回读不一致")
+    archive.unlink()
+
+
+def acquire_reference(reference):
+    """Only a cache miss is eligible for cleanup. Never refresh preloaded tags."""
+    cached = subprocess.check_output(
+        ["docker", "image", "ls", "--quiet", "--no-trunc", reference], text=True, timeout=30).strip()
+    if not cached:
+        subprocess.run(["docker", "pull", "--quiet", reference], check=True,
+                       stdout=subprocess.DEVNULL, timeout=900)
+    identity = subprocess.check_output(
+        ["docker", "image", "inspect", "--format", "{{.Id}}", reference], text=True, timeout=30).strip()
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", identity) or (cached and cached != identity):
+        raise ValueError("无法确定参考镜像身份")
+    return identity, not cached
+
+
+def release_reference(reference, identity):
+    # Never force, prune, or follow a tag that another run has moved.
+    try:
+        info = json.loads(subprocess.check_output(
+            ["docker", "image", "inspect", identity], text=True, timeout=30))[0]
+        if info.get("RepoTags") != [reference] or len(info.get("RepoDigests") or []) > 1:
+            return
+        if subprocess.check_output(["docker", "ps", "-aq", "--filter", f"ancestor={identity}"],
+                                   text=True, timeout=30).strip():
+            return
+        subprocess.run(["docker", "image", "rm", "--no-prune", identity],
+                       check=True, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        print("参考镜像未回收，保留缓存", file=sys.stderr)
 
 
 def run(instance, output, model):
@@ -295,7 +397,7 @@ def run(instance, output, model):
                                                  text=True, timeout=30).strip()
         if preflight_image != pinned_image:
             raise ValueError("官方任务标签与锁定镜像不一致，未调用模型")
-        config["environment"]["run_args"].extend(["--pull", "never"])
+    config["environment"]["run_args"].extend(["--pull", "never"])
     restored_source = os.environ.get("MINING_OFFICIAL_RECOVERY_SOURCE", "")
     if restored_source:
         if not pinned_image:
@@ -312,9 +414,12 @@ def run(instance, output, model):
     env["MSWEA_COST_TRACKING"] = "ignore_errors"
     env["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
     env["MSWEA_GLOBAL_CONFIG_DIR"] = str(output / "agent-config")
-    command = [sys.executable, "-m", "minisweagent.run.benchmarks.programbench", "--filter",
+    command = [sys.executable, str(Path(__file__).resolve()), "--official-runner", "--filter",
                "^" + re.escape(instance) + "$", "--workers", "1", "--output", str(output),
                "--model", "openai/" + model.removeprefix("openai/"), "-c", str(official_config), "-c", str(config_file)]
+    disposable = False
+    if not pinned_image:
+        pinned_image, disposable = acquire_reference(reference)
     try:
         # The official runner may remove its --rm container before it exits.
         # Bind the live container to this run, never infer identity from a tag.
@@ -326,7 +431,7 @@ def run(instance, output, model):
                     for cid in labeled_containers(label, env):
                         if cid not in identities:
                             identities[cid] = actual_image(cid, reference, env)
-                            if len(identities) != 1 or (pinned_image and identities[cid] != pinned_image):
+                            if len(identities) != 1 or identities[cid] != pinned_image:
                                 raise ValueError("实际运行容器不唯一或镜像没有匹配锁定 ID，禁止发布")
                     if time.monotonic() >= end:
                         raise subprocess.TimeoutExpired(command, 1200)
@@ -346,10 +451,21 @@ def run(instance, output, model):
         containers = labeled_containers(label, env)
         if containers:
             subprocess.run(["docker", "stop", *containers], env=env, check=True, timeout=60)
+        if disposable:
+            release_reference(reference, pinned_image)
     return prepare_issue(instance, output, reference, image_id, __version__)
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--compact-published"] and len(sys.argv) == 3:
+        compact_published(Path(sys.argv[2]).resolve())
+        sys.exit(0)
+    if sys.argv[1:2] == ["--official-runner"]:
+        from minisweagent.run.benchmarks import programbench
+        del sys.argv[1]
+        programbench.copy_submission = export_report
+        programbench.app()
+        sys.exit(0)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("instance")
     parser.add_argument("output")
