@@ -114,7 +114,9 @@ class ReportTest(unittest.TestCase):
                 member = tarfile.TarInfo(mining.REPORT)
                 member.size = len(data)
                 archive.addfile(member, io.BytesIO(data))
-            return mining.issue_from_result("sample", tmp, result_only=result_only)["body"]
+            issue = mining.issue_from_result("sample", tmp, result_only=result_only)
+            self.assertEqual(issue["title"].startswith("待授权 [spec-agent] "), not result_only)
+            return issue["body"]
 
     def test_body_first_and_audited_appendix(self):
         body = self.issue()

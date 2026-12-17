@@ -11,7 +11,7 @@ const officialSampleName = /官方[ \t]*`?([A-Za-z0-9][A-Za-z0-9._-]*)`?[ \t]*(?
 const benchmarkName = /\bProgramBench[ \t]*(?:的[ \t]*)?(?:(?:官方[ \t]*)?(?:任务目录|目录|样例|实例|程序|任务)(?:中|里)?(?:的)?[ \t]*|官方[ \t]+|(?:official[ \t]+)?(?:sample|instance|program)[ \t]+)?`?([A-Za-z0-9][A-Za-z0-9._-]*)`?/gi;
 const alternativeName = /^[ \t]*(?:或(?:者)?|与|和|、|\/|\b(?:or|and)\b)[ \t]*`?[A-Za-z0-9]/i;
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
-const resultOnlyPattern = /(?:不(?:要|用|必|需)?|禁止|不得|别)(?:再|为此)?\s*(?:(?:创建|新建|生成|另建|发布)\s*(?:新(?:的)?\s*)?(?:工单|issue)|建单)|(?:只|仅)(?:要|需|需返回|返回|给出|产出)\s*(?:本次|挖掘|需求挖掘)?\s*结果|\b(?:do not|don't|never)\s+(?:create|open|publish)\s+(?:an?\s+|new\s+)*issues?\b|\b(?:report|results?)\s+only\b/iu;
+const resultOnlyPattern = /(?:不(?:要|用|必|需)?|禁止|不得|别)(?:再|为此|直接|自动)?\s*(?:(?:创建|新建|生成|另建|发布|建)\s*(?:一张|一个|个)?\s*(?:新(?:的)?\s*)?(?:中文)?(?:需求)?(?:工单|issue)|建单)|(?:只|仅)(?:要|需|需返回|返回|给出|产出)\s*(?:本次|挖掘|需求挖掘)?\s*结果|\b(?:do not|don't|never)\s+(?:create|open|publish)\s+(?:an?\s+|new\s+)*issues?\b|\b(?:report|results?)\s+only\b/iu;
 const positiveInt = (value) => /^[1-9]\d*$/.test(String(value ?? '')) && Number.isSafeInteger(Number(value));
 const validRepository = (name) => typeof name === 'string' && name === name.trim() &&
   repoPattern.test(name) && name.split('/').every(part => part !== '.' && part !== '..');

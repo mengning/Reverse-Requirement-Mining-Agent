@@ -269,7 +269,9 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
         if len(candidate.encode("utf-8")) <= MAX_ISSUE_BODY_BYTES:
             evidence.append(block)
     body = introduction + evidence_header + "\n\n".join(evidence) + ending
-    return {"title": f"整理 {instance} 的候选需求规格", "body": body}
+    title = (f"整理 {instance} 的候选需求规格" if result_only else
+             f"待授权 [spec-agent] 根据 {instance} 实测报告整理候选规格并提交评审 PR")
+    return {"title": title, "body": body}
 
 
 def prepare_issue(instance, output, reference, image_id, runner_version, *, restored=False):

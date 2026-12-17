@@ -122,8 +122,9 @@ test('repository chat card accepts a plain instruction without a legacy command'
 test('manual mention can use a named sample from its source Issue without repeating the name', async () => {
   const gron = 'tomnomnom__gron.88a6234';
   const body = {source: 'issue_comment', source_event: 'issue_comment', issue: {number: 4}, command: '你来决定'};
+  let request = '不建单，只返回结果。';
   const handle = createHandler({catalog: [gron],
-    readIssue: async () => ({number: 4, title: `用 ProgramBench 官方 gron 样例（${gron}）挖掘需求`, body: '不建单，只返回结果。'}),
+    readIssue: async () => ({number: 4, title: `用 ProgramBench 官方 gron 样例（${gron}）挖掘需求`, body: request}),
     pipeline: async (target, _, repo, options) => {
       assert.equal(target, gron);
       assert.equal(repo, repository);
@@ -134,6 +135,9 @@ test('manual mention can use a named sample from its source Issue without repeat
   });
   const result = await handle({...event, body}, {...env, MINING_AGENT_STATE_DIR: os.tmpdir()});
   assert.match(result.summary, /Observed exit 0/);
+  request = '实测后不要创建一张中文需求工单。';
+  const report = await handle({...event, body}, {...env, MINING_AGENT_STATE_DIR: os.tmpdir()});
+  assert.match(report.summary, /Observed exit 0/);
 });
 
 test('platform-bound event publishes once and reuses the workspace receipt on replay', async t => {
