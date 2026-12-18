@@ -551,6 +551,7 @@ test('issue and ChatBot use the same publication path; only the opted-in task is
   for (const [i, example] of [
     '请回贴新工单链接，不要关闭本任务单。', '请回贴新工单链接后关闭新需求工单。',
     '是否建单后关闭本工单？', '不要关闭本工单。建单后关闭本工单。',
+    '回贴链接后关闭本工单，等我同意再做。', '回贴链接后关闭本工单，后续交给 Spec Agent 写规格提 PR？',
     closeRequest + '暂时不要关闭本单。', '> ' + closeRequest,
     '```text\n' + closeRequest + '\n```', '是否应该回贴新工单链接后关闭本任务单？',
   ].entries()) {
@@ -560,6 +561,9 @@ test('issue and ChatBot use the same publication path; only the opted-in task is
   }
   issueBody = '测一下 gron。建单后关闭本工单。';
   await handle({...event, event_id: 44, body: issue}, opts);
+  assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
+  issueBody = '请用 ProgramBench 官方 sd 实测 -F 替换星号，把结果发布为新的中文需求工单。回贴链接后关闭本工单，后续交给 Spec Agent 写规格提 PR。';
+  await handle({...event, event_id: 45, body: issue}, opts);
   assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
 });
 
@@ -623,6 +627,12 @@ test('forwards scoped user instruction into childEnv.MINING_SCOPE and bounds len
   const result = await restricted({...event, body: {command: '/mine ' + gron, user_input: '实测 gron 后发布新工单，不提交 PR。'}}, opts);
   assert.match(result.summary, /#33/);
   assert.doesNotMatch(result.summary, /规格编写/);
+  const scoped = {command: '/mine ' + gron, instruction: '实测并建单。不编写规格、不提交 PR。',
+    user_input: '实测 gron 建单，后续交给 Spec Agent 写规格提 PR。'};
+  const handoff = await handle({...event, body: scoped}, opts);
+  assert.match(handoff.summary, /规格编写/);
+  const denied = await handle({...event, body: {...scoped, user_input: scoped.user_input + '改为不要提 PR。'}}, opts);
+  assert.doesNotMatch(denied.summary, /规格编写/);
 });
 
 test('handles DevStar native-result stripped __devstarTask with task_id and source.issue_number for issue and ChatBot', async () => {

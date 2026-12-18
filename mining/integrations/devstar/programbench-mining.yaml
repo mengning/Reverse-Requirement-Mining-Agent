@@ -31,7 +31,10 @@ agent:
     name any manual selection as such, and distinguish the
     external step from the reference program and test its relevant stages.
     Never use the evaluation suite or infer a universal rule from one case.
-    Write /workspace/requirements-mining.md in Chinese. Use exactly these five
+    Reserve three calls for the report. Write /workspace/requirements-mining.md
+    in Chinese in two short bash calls: overwrite with sections 1-2, then append
+    sections 3-5. Aim for 1500 Chinese characters total, not a full transcript.
+    Use exactly these five
     level-two headings in order, with NO preamble, NO raw command logs, NO HTML
     tags (`<details>`/`<summary>`), and NEVER any triple-backtick (` ``` `) or
     `~~~` fenced code blocks anywhere in the file (use inline single backticks
@@ -55,6 +58,9 @@ agent:
     ## 4. 关键边界、限制与未验证范围
     Separate observed failures from documented limits and remaining unknowns.
     ## 5. 供下游 Spec 编写的结构化线索
+    Describe program behavior only. Do not add editorial notes about your
+    own publishing permissions, closing issues, or whether to submit a PR.
+    The host adds the user's delivery restrictions and handoff separately.
     Before submission, compare each matrix row with the boundaries section and
     its actual return, remove overclaims, and keep examples concise. Do not
     claim actual execution of an external pipeline unless directly observed.
@@ -85,16 +91,17 @@ environment:
     - no-new-privileges
 model:
   model_kwargs:
-    max_tokens: 8192
+    max_tokens: 12288
   observation_template: |
     {% if output.exception_info %}<exception>{{ output.exception_info }}</exception>{% endif %}
     <returncode>{{ output.returncode }}</returncode>
     <output>{{ output.output[:10000] }}</output>
-    {% if n_model_calls is defined and n_model_calls >= 11 %}
+    {% if n_model_calls is defined and n_model_calls >= 10 %}
     <IMPORTANT>
     Exploration budget is exhausted. Do not run any more probes. Use the
-    observations already collected to write /workspace/requirements-mining.md
-    now, marking unexplored behavior as unknown. Then submit with a separate
+    observations already collected to finish /workspace/requirements-mining.md.
+    If you wrote sections 1-2 already, append only 3-5. Mark unexplored behavior
+    as unknown. Once all five sections are present, submit with a separate
     `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` call. A short partial report
     is preferable to failing without a report.
     </IMPORTANT>

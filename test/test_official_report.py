@@ -115,6 +115,9 @@ class ReportTest(unittest.TestCase):
                 member.size = len(data)
                 archive.addfile(member, io.BytesIO(data))
             issue = mining.issue_from_result("sample", tmp, result_only=result_only)
+            if issue["title"].startswith("待授权"):
+                self.assertIn("未验证范围只列为开放问题", issue["title"])
+                self.assertIn("若实测依据彼此冲突", issue["body"])
             self.assertEqual(issue["title"].startswith("待授权 [spec-agent] "), not result_only and
                              mining.os.environ.get("MINING_SKIP_SPEC_HANDOFF") != "1")
             return issue["body"]
@@ -123,6 +126,7 @@ class ReportTest(unittest.TestCase):
         from unittest.mock import patch
         with patch.dict(mining.os.environ, MINING_SKIP_SPEC_HANDOFF="1"):
             self.assertNotIn("提交评审 PR", self.issue())
+            self.assertIn("不提交 PR", self.issue())
         body = self.issue()
         main, appendix = body.split("<details>")
         self.assertTrue(main.startswith("## 1. 程序定位"))
@@ -133,6 +137,9 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("提交评审 PR", self.issue(result_only=True))
 
     def test_missing_empty_reordered_and_stuffed_headings(self):
+        self.assertEqual(self.issue("# gron 需求挖掘报告\n\n" + report()), self.issue())
+        with self.assertRaises(ValueError):
+            self.issue("# 标题\n额外正文\n" + report())
         for bad in ["只有命令和结论", report().replace("让人按行搜索 JSON 字段。", ""),
                     report().replace("## 2.", "## 3."), "```\n" + report() + "\n```"]:
             with self.subTest(bad=bad[:30]), self.assertRaises(ValueError):
@@ -170,6 +177,9 @@ class ReportTest(unittest.TestCase):
             self.issue(call_id="different")
 
     def test_budget_preserves_body_and_shares_appendix_between_probes(self):
+        help_probe = "./executable --help # OBS-2"
+        repeated = self.issue(commands=("cd /workspace && " + help_probe, help_probe, "./executable file # OBS-7"))
+        self.assertEqual(repeated.count("**OBS-2**"), 1)
         body = self.issue(commands=("./executable --help # OBS-2", "./executable file # OBS-7"),
                           output="文" * 20000)
         self.assertLessEqual(len(body.encode()), mining.MAX_ISSUE_BODY_BYTES)
