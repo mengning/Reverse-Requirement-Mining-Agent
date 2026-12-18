@@ -43,13 +43,17 @@ export async function runOfficialPipeline(instance,output,repository,{
     if(manifest && (manifest.instance!==instance || manifest.repository!==repository || manifest.url!==config.url ||
         (manifest.result_only === true) !== resultOnly))
       throw Error('已有运行材料属于其他程序或仓库');
+    const skipHandoff=env.MINING_SKIP_SPEC_HANDOFF==='1';
+    if(manifest && (manifest.skip_spec_handoff===true)!==skipHandoff)
+      throw Error('本轮规格交接范围已变化，不能复用旧报告');
     if(!manifest) {
       if(recoverIncomplete) await preserveIncompleteAttempt(output);
       signal?.throwIfAborted();
       await run(instance,output,{...env,MINING_OFFICIAL_RESULT_ONLY:resultOnly ? '1' : '0'},{signal});
       signal?.throwIfAborted();
       const issue=JSON.parse(await readFile(path.join(output,'issue.json'),'utf8'));
-      manifest={instance,repository,url:config.url,issue_sha256:hash(issue),...(resultOnly ? {result_only:true} : {})};
+      manifest={instance,repository,url:config.url,issue_sha256:hash(issue),...(resultOnly ? {result_only:true} : {}),
+        ...(skipHandoff ? {skip_spec_handoff:true} : {})};
       await writeFile(path.join(output,'official-pipeline.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
     }
     const issue=JSON.parse(await readFile(path.join(output,'issue.json'),'utf8'));

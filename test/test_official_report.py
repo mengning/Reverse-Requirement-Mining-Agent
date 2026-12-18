@@ -115,10 +115,14 @@ class ReportTest(unittest.TestCase):
                 member.size = len(data)
                 archive.addfile(member, io.BytesIO(data))
             issue = mining.issue_from_result("sample", tmp, result_only=result_only)
-            self.assertEqual(issue["title"].startswith("待授权 [spec-agent] "), not result_only)
+            self.assertEqual(issue["title"].startswith("待授权 [spec-agent] "), not result_only and
+                             mining.os.environ.get("MINING_SKIP_SPEC_HANDOFF") != "1")
             return issue["body"]
 
     def test_body_first_and_audited_appendix(self):
+        from unittest.mock import patch
+        with patch.dict(mining.os.environ, MINING_SKIP_SPEC_HANDOFF="1"):
+            self.assertNotIn("提交评审 PR", self.issue())
         body = self.issue()
         main, appendix = body.split("<details>")
         self.assertTrue(main.startswith("## 1. 程序定位"))

@@ -232,7 +232,8 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
             seen.add(n)
         labels.append("OBS-" + n if n else "直接调用（未编号）")
     report = validate_report(report, seen)
-    handoff = "" if result_only else (
+    skip_handoff = result_only or os.environ.get("MINING_SKIP_SPEC_HANDOFF") == "1"
+    handoff = "" if skip_handoff else (
         "请依据以下文档和黑盒观察，对照仓库已有规格评审需求，整理候选规格并提交评审 PR；未验证的边界保留为开放问题。\n\n"
     )
     introduction = report + "\n\n" + handoff + (
@@ -269,7 +270,7 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
         if len(candidate.encode("utf-8")) <= MAX_ISSUE_BODY_BYTES:
             evidence.append(block)
     body = introduction + evidence_header + "\n\n".join(evidence) + ending
-    title = (f"整理 {instance} 的候选需求规格" if result_only else
+    title = (f"{instance} 实测需求报告" if skip_handoff else
              f"待授权 [spec-agent] 根据 {instance} 实测报告整理候选规格并提交评审 PR")
     return {"title": title, "body": body}
 

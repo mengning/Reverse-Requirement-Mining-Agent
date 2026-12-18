@@ -135,9 +135,12 @@ test('manual mention can use a named sample from its source Issue without repeat
   });
   const result = await handle({...event, body}, {...env, MINING_AGENT_STATE_DIR: os.tmpdir()});
   assert.match(result.summary, /Observed exit 0/);
-  request = '实测后不要创建一张中文需求工单。';
-  const report = await handle({...event, body}, {...env, MINING_AGENT_STATE_DIR: os.tmpdir()});
-  assert.match(report.summary, /Observed exit 0/);
+  for (request of ['实测后不要创建一张中文需求工单。', '测完不要替我建单', '别把结果建成工单',
+    '实测后不需要新建工单', '只回复实测结果', '先只做实测，结果就绪后再发布需求工单',
+    '先测一下，确认后再建单。建单后关闭本工单。']) {
+    const report = await handle({...event, body}, {...env, MINING_AGENT_STATE_DIR: os.tmpdir()});
+    assert.match(report.summary, /Observed exit 0/);
+  }
 });
 
 test('platform-bound event publishes once and reuses the workspace receipt on replay', async t => {
@@ -323,6 +326,8 @@ test('a pre-publication failure preserves diagnostics and permits one successful
   const receipt = await attempt();
   assert.equal(receipt.number, 7);
   assert.deepEqual(await attempt(), receipt);
+  options.env.MINING_SKIP_SPEC_HANDOFF = '1';
+  await assert.rejects(attempt(), /规格交接范围已变化/);
   const archives = (await readdir(state)).filter(name => name.startsWith('19.incomplete-'));
   assert.equal(archives.length, 1);
   assert.equal(await readFile(path.join(state, archives[0], 'diagnostic.txt'), 'utf8'), 'runner stopped before publishing');
@@ -610,6 +615,14 @@ test('forwards scoped user instruction into childEnv.MINING_SCOPE and bounds len
 
   await handle({...event, event_id: 27, body: {command: `/mine ${gron}`}}, opts);
   assert.equal(scopes[1], 'fallback-scope');
+  const restricted = createHandler({catalog: [gron], pipeline: async (_, __, ___, options) => {
+    assert.equal(options.resultOnly, false);
+    assert.equal(options.env.MINING_SKIP_SPEC_HANDOFF, '1');
+    return {number: 33, issue_url: origin + '/' + repository + '/issues/33'};
+  }});
+  const result = await restricted({...event, body: {command: '/mine ' + gron, user_input: '实测 gron 后发布新工单，不提交 PR。'}}, opts);
+  assert.match(result.summary, /#33/);
+  assert.doesNotMatch(result.summary, /规格编写/);
 });
 
 test('handles DevStar native-result stripped __devstarTask with task_id and source.issue_number for issue and ChatBot', async () => {
