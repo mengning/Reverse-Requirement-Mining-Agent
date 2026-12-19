@@ -7,11 +7,12 @@ import {readFixedProbes} from './fixed-probes.mjs';
 const instancePattern = /^[A-Za-z0-9._-]+__[A-Za-z0-9._-]+\.[0-9a-f]{7,40}$/;
 const instructionInstance = /(?<![A-Za-z0-9._-])[A-Za-z0-9._-]+__[A-Za-z0-9._-]+\.[0-9a-f]{7,40}(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/g;
 const programName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const officialSampleName = /官方[ \t]*`?([A-Za-z0-9][A-Za-z0-9._-]*)`?[ \t]*(?=样例|示例|实例)/gi;
-const benchmarkName = /\bProgramBench[ \t]*(?:的[ \t]*)?(?:(?:官方[ \t]*)?(?:任务目录|目录|样例|实例|程序|任务)(?:中|里)?(?:的)?[ \t]*|官方[ \t]+|(?:official[ \t]+)?(?:sample|instance|program)[ \t]+)?`?([A-Za-z0-9][A-Za-z0-9._-]*)`?/gi;
+const officialSampleName = /官方[ \t]*`?([A-Za-z0-9][A-Za-z0-9._-]*)`?[ \t]*(?=样例|示例|实例|实测)/gi;
+const benchmarkName = /\bProgramBench[ \t]*(?:的[ \t]*)?(?:(?:官方[ \t]*)?(?:任务目录|目录|样例|实例|参考程序|程序|任务)(?:中|里)?(?:的)?[ \t]*|官方[ \t]+|(?:official[ \t]+)?(?:sample|instance|program)[ \t]+)?`?([A-Za-z0-9][A-Za-z0-9._-]*)`?/gi;
 const alternativeName = /^[ \t]*(?:或(?:者)?|与|和|、|\/|\b(?:or|and)\b)[ \t]*`?[A-Za-z0-9]/i;
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
-const resultOnlyPattern = /(?:不(?:要|用|必|需)?|禁止|不得|别)(?:再|为此)?\s*(?:(?:创建|新建|生成|另建|发布)\s*(?:新(?:的)?\s*)?(?:工单|issue)|建单)|(?:只|仅)(?:要|需|需返回|返回|给出|产出)\s*(?:本次|挖掘|需求挖掘)?\s*结果|\b(?:do not|don't|never)\s+(?:create|open|publish)\s+(?:an?\s+|new\s+)*issues?\b|\b(?:report|results?)\s+only\b/iu;
+const resultOnlyPattern = /(?:不(?:要|用|必|需要?|可以|准|允许)?|禁止|无需|不得|勿|(?<![分特])别)(?:再|为此|直接|自动|替我|帮我|把结果)?\s*(?:(?:创建|新建|生成|另建|发布|整理|建)(?:为|成|到|至)?\s*(?:一张|一个|个)?\s*(?:新(?:的)?\s*)?(?:中文)?(?:需求)?(?:工单|issue)|建单)|(?:只|仅)(?:要|需|需返回|返回|给出|产出|回复|展示|输出|给我)\s*(?:本次|挖掘|需求挖掘|实测)?\s*(?:结果|报告)|\b(?:do not|don't|never)\s+(?:create|open|publish)\s+(?:an?\s+|new\s+)*(?:issues?|tickets?)\b|\b(?:report|results?)\s+only\b/iu;
+const deferredPublication = /(?:先|本轮|这次)(?:只|仅)(?:做|进行)?(?:实测|探测|挖掘|测试|采集|验证)|(?:结果就绪后|确认后|下一阶段|另行授权后)再?[^。！？]{0,16}(?:建单|发布[^。！？]{0,8}工单|创建[^。！？]{0,8}工单)/u;
 const positiveInt = (value) => /^[1-9]\d*$/.test(String(value ?? '')) && Number.isSafeInteger(Number(value));
 const validRepository = (name) => typeof name === 'string' && name === name.trim() &&
   repoPattern.test(name) && name.split('/').every(part => part !== '.' && part !== '..');
@@ -41,7 +42,7 @@ function authorizesSourceClosure(source) {
   if (/(?:不(?:要|得|必|用|能|可|应|需)?|别|禁止|勿|暂缓|暂不)(?:再|自动|立即|直接)?关(?:闭|单)|保持(?:本单|本工单|本任务单)?开启/u.test(prose)) return false;
   if (/(?:^|[。；;！!\n])[ \t]*(?:请)?(?:建单|创建新需求工单|发布新需求工单)后[，, \t]*(?:请)?关闭(?:本|原)(?:任务单|工单|单)[。！!]?[ \t]*$/mu.test(prose)) return true;
   if (/^(?:本单|本工单)(?:仅用于|只用于)需求挖掘[。；;]\s*(?:需求工单|新需求工单)(?:创建|发布|交付)后关闭本(?:工)?单[。！!]?\s*$/mu.test(prose)) return true;
-  return /(?:^|[。；;！!\n])[ \t]*(?:请)?(?:回贴|回帖|回填|贴回|回复)(?:新需求工单|新工单|需求工单)(?:的)?链接(?:之)?后[，, \t]*(?:再)?关闭(?:本|原)(?:任务单|工单|单)[。！!]?(?=[ \t]*(?:\r?$|[。！!]))/mu.test(prose);
+  return /(?:^|[。；;！!\n])[ \t]*(?:请)?(?:回贴|回帖|回填|贴回|回复)(?:(?:新需求工单|新工单|需求工单)的?)?链接(?:之)?后[，, \t]*(?:再)?关闭(?:本|原)(?:任务单|工单|单)(?:[，,]\s*(?:后续|然后|再)(?:交给|由|让)\s*Spec\s*Agent\s*(?:写|编写|整理)规格(?:并?(?:提|提交)\s*PR)?)?(?=[ \t]*(?:\r?$|[。！!]))/imu.test(prose);
 }
 
 function lookupInstruction(instruction, supplemental, known, aliases, name) {
@@ -203,7 +204,7 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
     }
     if (!String(credential ?? '').trim()) throw new Error('The delegated event has no service-account credential');
     const resultOnly = [task?.instruction ?? body.instruction, body.user_input, !task ? body.command : undefined, source?.title, source?.body]
-      .some(value => typeof value === 'string' && resultOnlyPattern.test(value));
+      .some(value => typeof value === 'string' && (resultOnlyPattern.test(value) || deferredPublication.test(value)));
     const stateRoot = env.MINING_AGENT_STATE_DIR || path.join(env.AGENT_REPO_PATH || '', '.devstar', 'runtime', 'mining');
     if (!path.isAbsolute(stateRoot)) throw new Error('Mining needs an absolute persistent AGENT_REPO_PATH or MINING_AGENT_STATE_DIR');
     const state = path.join(stateRoot, repoID, String(event.event_id));
@@ -221,6 +222,14 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
       .map(v => String(v ?? '').trim()).find(v => v.length > 0) || '';
     if (userScope) childEnv.MINING_SCOPE = userScope.slice(0, 3000);
     else if (env.MINING_SCOPE) childEnv.MINING_SCOPE = env.MINING_SCOPE;
+    // The mining stage must not publish a PR itself. A separate request to
+    // propose Spec approval can still be explicit in the original human input.
+    const human = [body.user_input, source?.title, source?.body, !task && body.command];
+    const wantsSpecReview = human.some(value => typeof value === 'string' &&
+      /(?:交给|由|让|请|调用)\s*@?spec[- ]?agent[^。！？\n]{0,40}(?:提|提交|发起|创建)\s*(?:评审)?\s*PR\b/iu.test(value));
+    const skipHandoff = [...human, !wantsSpecReview && (task?.instruction ?? body.instruction)]
+      .some(value => typeof value === 'string' && /(?:[只仅]建单|(?:不要|不用|无需|禁止|不允许|别|不|不得)(?:再|自动|直接)?(?:提|提出|提交|创建|发起|发布|生成|开|发)(?:规格|评审)?\s*PR\b|do not (?:create|open) (?:a )?PR\b)/iu.test(value));
+    if (skipHandoff) childEnv.MINING_SKIP_SPEC_HANDOFF = '1';
     const sourceIssue = issueDelegation ? Number(sourceNumber) : undefined;
     const receipt = await pipeline(instance, state, repository, {signal, sourceIssue, resultOnly, recoverIncomplete: true, env: {
       ...childEnv, DEVSTAR_URL: platform.origin, GITHUB_SERVER_URL: platform.origin, DEVSTAR_TOKEN: credential,
@@ -236,7 +245,8 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
         issue.pathname !== `/${repository}/issues/${receipt.number}`) {
       throw new Error('Publication did not return an issue in the bound repository');
     }
-    let summary = `需求挖掘完成：[查看需求工单 #${receipt.number}](${issue.href})。规格编写请在新工单继续。`;
+    let summary = `需求挖掘完成：[查看需求工单 #${receipt.number}](${issue.href})。`;
+    if (!skipHandoff) summary += '规格编写请在新工单继续。';
     if (sourceIssue && source?.state !== 'closed' && authorizesSourceClosure(source) && postResult) {
       // The shared Runtime writes/reuses the one native receipt before we close.
       const linked = await postResult(event, summary, env);

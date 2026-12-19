@@ -32,6 +32,8 @@ def validate_report(report, observed_ids):
     """Reject incomplete reader-facing drafts before creating a handoff."""
     if re.search(r"^\s*(?:`{3,}|~{3,})|</?(?:summary|details)\b|<!--", report, re.M | re.I):
         raise ValueError("正文不要包含原始日志块或隐藏内容；运行器会生成证据附录")
+    # The issue already has a title. Drop only a single Markdown H1, not a preamble.
+    report = re.sub(r"\A#[ \t]+[^\r\n]+(?:\r?\n)+", "", report, count=1)
     headings = list(re.finditer(r"^##[ \t]+([^\r\n]+)", report, re.M))
     titles = [m[1].strip() for m in headings]
     expected = [f"{n}. {title}" for n, title in enumerate(SECTIONS, 1)]
@@ -222,18 +224,28 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
     if not report or len(report.encode("utf-8")) > MAX_REPORT_BYTES:
         raise ValueError("需求报告为空或过大")
     labels = []
-    seen = set()
-    for command, _, _ in direct:
+    seen = {}
+    unique = []
+    for command, code, output in direct:
         marker = re.search(r"[ \t]+# OBS-([1-9][0-9]{0,3})[ \t]*$", command)
         n = marker[1] if marker else None
+        # Retried help probes can differ only by the runner's working directory prefix.
+        probe = (re.sub(r"^[ \t]*cd[ \t]+/workspace[ \t]+&&[ \t]+", "", command), code, output)
+        if n in seen and seen[n] == probe and re.fullmatch(r"\./executable --help # OBS-\d+", probe[0]):
+            continue
         if n in seen:
             raise ValueError(f"直接调用的证据编号重复：OBS-{n}")
         if n:
-            seen.add(n)
+            seen[n] = probe
+        unique.append((command, code, output))
         labels.append("OBS-" + n if n else "直接调用（未编号）")
+    direct = unique
     report = validate_report(report, seen)
-    handoff = "" if result_only else (
-        "请依据以下文档和黑盒观察，对照仓库已有规格评审需求，整理候选规格并提交评审 PR；未验证的边界保留为开放问题。\n\n"
+    skip_handoff = result_only or os.environ.get("MINING_SKIP_SPEC_HANDOFF") == "1"
+    handoff = "" if result_only else "本单仅交付实测报告，不提交 PR。\n\n" if skip_handoff else (
+        "下一步（需人工授权）：请 Spec Agent 对照仓库已有规格，仅把本次直接实测且证据充分的行为整理为候选规格并提交评审 PR。"
+        "以样例条件为限，错误文本只作示例，不要求逐字一致。仅文档声明、未实测范围与非阻塞疑问列为开放问题，不作为首版条款。"
+        "若实测依据彼此冲突或核心行为仍无法确定，请先澄清。\n\n"
     )
     introduction = report + "\n\n" + handoff + (
         f"参考程序：{source_label} `{instance}`。以下是模型对本次有限探索的归纳，"
@@ -269,7 +281,8 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
         if len(candidate.encode("utf-8")) <= MAX_ISSUE_BODY_BYTES:
             evidence.append(block)
     body = introduction + evidence_header + "\n\n".join(evidence) + ending
-    return {"title": f"整理 {instance} 的候选需求规格", "body": body}
+    title = f"{instance} 实测需求报告"
+    return {"title": title, "body": body}
 
 
 def prepare_issue(instance, output, reference, image_id, runner_version, *, restored=False):

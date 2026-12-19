@@ -122,8 +122,9 @@ test('repository chat card accepts a plain instruction without a legacy command'
 test('manual mention can use a named sample from its source Issue without repeating the name', async () => {
   const gron = 'tomnomnom__gron.88a6234';
   const body = {source: 'issue_comment', source_event: 'issue_comment', issue: {number: 4}, command: '你来决定'};
+  let request = '不建单，只返回结果。';
   const handle = createHandler({catalog: [gron],
-    readIssue: async () => ({number: 4, title: `用 ProgramBench 官方 gron 样例（${gron}）挖掘需求`, body: '不建单，只返回结果。'}),
+    readIssue: async () => ({number: 4, title: `用 ProgramBench 官方 gron 样例（${gron}）挖掘需求`, body: request}),
     pipeline: async (target, _, repo, options) => {
       assert.equal(target, gron);
       assert.equal(repo, repository);
@@ -134,6 +135,12 @@ test('manual mention can use a named sample from its source Issue without repeat
   });
   const result = await handle({...event, body}, {...env, MINING_AGENT_STATE_DIR: os.tmpdir()});
   assert.match(result.summary, /Observed exit 0/);
+  for (request of ['实测后不要创建一张中文需求工单。', '测完不要替我建单', '别把结果建成工单',
+    '实测后不需要新建工单', '只回复实测结果', '先只做实测，结果就绪后再发布需求工单',
+    '先测一下，确认后再建单。建单后关闭本工单。']) {
+    const report = await handle({...event, body}, {...env, MINING_AGENT_STATE_DIR: os.tmpdir()});
+    assert.match(report.summary, /Observed exit 0/);
+  }
 });
 
 test('platform-bound event publishes once and reuses the workspace receipt on replay', async t => {
@@ -269,6 +276,8 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
     '请用 ProgramBench 官方目录中的 gron 样例，做黑盒实测并整理成一张中文需求工单。',
     '用 ProgramBench 官方任务 gron 实测。',
     '请测 ProgramBench 官方 gron。',
+    '请在隔离环境实测 ProgramBench 官方参考程序 gron，重点覆盖嵌套 JSON 转换场景。',
+    '用官方 gron 实测一下嵌套 JSON 转换，结果建成需求工单。',
     '用官方 gron 样例测一下单色 JSON 转换，把结果建成中文需求工单。',
     '用官方 `gron` 示例实测。',
     '测一下 gron，把结果建成中文需求工单。',
@@ -281,13 +290,14 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
     '用 ProgramBench 官方目录中的 unknown，参考 gron。',
     '用 ProgramBench 官方目录中的 gron 和 ProgramBench 的 sd。',
     '用官方 gron 样例或 sd 样例。',
+    '实测 ProgramBench 官方参考程序 gron 或 sd。',
     '用官方 unknown 样例，参考 gron。',
     '测一下 gron 或 sd。',
     '测一下。',
   ]) {
     assert.equal((await handle({...event, body: {...body, instruction}}, options)).status, 'input_required');
   }
-  assert.equal(calls, 7);
+  assert.equal(calls, 9);
 });
 
 test('a pre-publication failure preserves diagnostics and permits one successful replay', async t => {
@@ -319,6 +329,8 @@ test('a pre-publication failure preserves diagnostics and permits one successful
   const receipt = await attempt();
   assert.equal(receipt.number, 7);
   assert.deepEqual(await attempt(), receipt);
+  options.env.MINING_SKIP_SPEC_HANDOFF = '1';
+  await assert.rejects(attempt(), /规格交接范围已变化/);
   const archives = (await readdir(state)).filter(name => name.startsWith('19.incomplete-'));
   assert.equal(archives.length, 1);
   assert.equal(await readFile(path.join(state, archives[0], 'diagnostic.txt'), 'utf8'), 'runner stopped before publishing');
@@ -542,6 +554,7 @@ test('issue and ChatBot use the same publication path; only the opted-in task is
   for (const [i, example] of [
     '请回贴新工单链接，不要关闭本任务单。', '请回贴新工单链接后关闭新需求工单。',
     '是否建单后关闭本工单？', '不要关闭本工单。建单后关闭本工单。',
+    '回贴链接后关闭本工单，等我同意再做。', '回贴链接后关闭本工单，后续交给 Spec Agent 写规格提 PR？',
     closeRequest + '暂时不要关闭本单。', '> ' + closeRequest,
     '```text\n' + closeRequest + '\n```', '是否应该回贴新工单链接后关闭本任务单？',
   ].entries()) {
@@ -551,6 +564,9 @@ test('issue and ChatBot use the same publication path; only the opted-in task is
   }
   issueBody = '测一下 gron。建单后关闭本工单。';
   await handle({...event, event_id: 44, body: issue}, opts);
+  assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
+  issueBody = '请用 ProgramBench 官方 sd 实测 -F 替换星号，把结果发布为新的中文需求工单。回贴链接后关闭本工单，后续交给 Spec Agent 写规格提 PR。';
+  await handle({...event, event_id: 45, body: issue}, opts);
   assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
 });
 
@@ -606,6 +622,20 @@ test('forwards scoped user instruction into childEnv.MINING_SCOPE and bounds len
 
   await handle({...event, event_id: 27, body: {command: `/mine ${gron}`}}, opts);
   assert.equal(scopes[1], 'fallback-scope');
+  const restricted = createHandler({catalog: [gron], pipeline: async (_, __, ___, options) => {
+    assert.equal(options.resultOnly, false);
+    assert.equal(options.env.MINING_SKIP_SPEC_HANDOFF, '1');
+    return {number: 33, issue_url: origin + '/' + repository + '/issues/33'};
+  }});
+  const result = await restricted({...event, body: {command: '/mine ' + gron, user_input: '实测 gron 后发布新工单，不提交 PR。'}}, opts);
+  assert.match(result.summary, /#33/);
+  assert.doesNotMatch(result.summary, /规格编写/);
+  const scoped = {command: '/mine ' + gron, instruction: '实测并建单。不编写规格、不提交 PR。',
+    user_input: '实测 gron 建单，后续交给 Spec Agent 写规格提 PR。'};
+  const handoff = await handle({...event, body: scoped}, opts);
+  assert.match(handoff.summary, /规格编写/);
+  const denied = await handle({...event, body: {...scoped, user_input: scoped.user_input + '改为不要提 PR。'}}, opts);
+  assert.doesNotMatch(denied.summary, /规格编写/);
 });
 
 test('handles DevStar native-result stripped __devstarTask with task_id and source.issue_number for issue and ChatBot', async () => {
