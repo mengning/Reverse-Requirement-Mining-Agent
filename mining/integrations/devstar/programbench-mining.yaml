@@ -20,6 +20,11 @@ agent:
     separately in /tmp; run each probe as its own tool call, exactly like
     ./executable --help # OBS-1
     or ./executable /tmp/input.txt # OBS-2
+    Only commands starting with ./executable may receive an OBS number.
+    Never number or cite helpers (cat, printf, md5sum, file setup or file checks)
+    as direct observations. For file transformations prefer a documented preview
+    mode with the result in the program output. If the command only exits with
+    empty output, do not infer final file contents from that observation.
     Give each direct invocation a unique numbered trailing shell comment. Never
     use a pipe (`|`), redirect (`>`), `&&`, `;`, `cd`, or exit-code echo in any
     `# OBS-n` probe command (piped commands are rejected by the evidence checker).
@@ -48,6 +53,10 @@ agent:
     documentation-only edge case to a measured behavior. The same option may
     need two rows. Avoid unmeasured speed, ordering, line count or stream claims.
     Observations merge stdout and stderr: call it "合并输出", not stderr or stdout.
+    Throughout the report describe file effects as observable before/after states,
+    not as instructions to a reader. Name the program input and the observation:
+    "样例输入文件内容保持原样" or "输入文件内容是否变化尚未验证", not
+    "不修改文件". Keep commands and quoted evidence verbatim.
     Include integrations/workflows described in the docs, not just the flags you tested.
     ## 3. 核心行为详解与代表性样例
     Group by capability; use small input -> result examples, not a transcript.

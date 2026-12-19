@@ -115,11 +115,11 @@ class ReportTest(unittest.TestCase):
                 member.size = len(data)
                 archive.addfile(member, io.BytesIO(data))
             issue = mining.issue_from_result("sample", tmp, result_only=result_only)
-            if issue["title"].startswith("待授权"):
-                self.assertIn("未验证范围只列为开放问题", issue["title"])
+            self.assertEqual(issue["title"], "sample 实测需求报告")
+            expected = not result_only and mining.os.environ.get("MINING_SKIP_SPEC_HANDOFF") != "1"
+            self.assertEqual("下一步（需人工授权）：请 Spec Agent" in issue["body"], expected)
+            if expected:
                 self.assertIn("若实测依据彼此冲突", issue["body"])
-            self.assertEqual(issue["title"].startswith("待授权 [spec-agent] "), not result_only and
-                             mining.os.environ.get("MINING_SKIP_SPEC_HANDOFF") != "1")
             return issue["body"]
 
     def test_body_first_and_audited_appendix(self):

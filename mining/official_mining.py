@@ -243,7 +243,7 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
     report = validate_report(report, seen)
     skip_handoff = result_only or os.environ.get("MINING_SKIP_SPEC_HANDOFF") == "1"
     handoff = "" if result_only else "本单仅交付实测报告，不提交 PR。\n\n" if skip_handoff else (
-        "请对照仓库已有规格，仅把本次直接实测且证据充分的行为整理为候选规格并提交评审 PR。"
+        "下一步（需人工授权）：请 Spec Agent 对照仓库已有规格，仅把本次直接实测且证据充分的行为整理为候选规格并提交评审 PR。"
         "以样例条件为限，错误文本只作示例，不要求逐字一致。仅文档声明、未实测范围与非阻塞疑问列为开放问题，不作为首版条款。"
         "若实测依据彼此冲突或核心行为仍无法确定，请先澄清。\n\n"
     )
@@ -281,8 +281,7 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
         if len(candidate.encode("utf-8")) <= MAX_ISSUE_BODY_BYTES:
             evidence.append(block)
     body = introduction + evidence_header + "\n\n".join(evidence) + ending
-    title = (f"{instance} 实测需求报告" if skip_handoff else
-             f"待授权 [spec-agent] 仅按 {instance} 直接实测的行为整理候选规格并提交评审 PR，未验证范围只列为开放问题")
+    title = f"{instance} 实测需求报告"
     return {"title": title, "body": body}
 
 

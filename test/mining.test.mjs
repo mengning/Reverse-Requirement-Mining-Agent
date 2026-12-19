@@ -276,6 +276,8 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
     '请用 ProgramBench 官方目录中的 gron 样例，做黑盒实测并整理成一张中文需求工单。',
     '用 ProgramBench 官方任务 gron 实测。',
     '请测 ProgramBench 官方 gron。',
+    '请在隔离环境实测 ProgramBench 官方参考程序 gron，重点覆盖嵌套 JSON 转换场景。',
+    '用官方 gron 实测一下嵌套 JSON 转换，结果建成需求工单。',
     '用官方 gron 样例测一下单色 JSON 转换，把结果建成中文需求工单。',
     '用官方 `gron` 示例实测。',
     '测一下 gron，把结果建成中文需求工单。',
@@ -288,13 +290,14 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
     '用 ProgramBench 官方目录中的 unknown，参考 gron。',
     '用 ProgramBench 官方目录中的 gron 和 ProgramBench 的 sd。',
     '用官方 gron 样例或 sd 样例。',
+    '实测 ProgramBench 官方参考程序 gron 或 sd。',
     '用官方 unknown 样例，参考 gron。',
     '测一下 gron 或 sd。',
     '测一下。',
   ]) {
     assert.equal((await handle({...event, body: {...body, instruction}}, options)).status, 'input_required');
   }
-  assert.equal(calls, 7);
+  assert.equal(calls, 9);
 });
 
 test('a pre-publication failure preserves diagnostics and permits one successful replay', async t => {
