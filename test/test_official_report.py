@@ -29,6 +29,36 @@ def report():
 
 
 class ReportTest(unittest.TestCase):
+    def test_submission_preflight_cannot_invent_or_share_evidence(self):
+        commands = []
+
+        class Runner:
+            def execute(self, action):
+                commands.append(action["command"])
+                return {"returncode": 0, "output": "actual"}
+
+        class Env(mining.ProbeChecks, Runner):
+            pass
+
+        env = Env()
+        submit = {"command": "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"}
+        probe = "./executable -p cat dog /tmp/t # OBS-7"
+        with patch.object(mining, "read_workspace_report") as draft:
+            draft.return_value = report().encode()
+            env.execute({"command": "printf x; " + probe})
+            self.assertEqual(env.execute(submit)["returncode"], 1)
+            self.assertEqual(commands, [])
+            env.execute({"command": probe})
+            self.assertEqual(env.execute({"command": "./executable x # OBS-7"})["returncode"], -1)
+            for bad in [report().replace(TABLE, "前言\n" + TABLE),
+                        report().replace("[实测 OBS-7]", "OBS-7")]:
+                draft.return_value = bad.encode()
+                self.assertEqual(env.execute(submit)["returncode"], 1)
+            draft.return_value = report().encode()
+            self.assertEqual(env.execute(submit)["returncode"], 0)
+            self.assertEqual(Env().execute(submit)["returncode"], 1)
+            self.assertEqual(commands, [probe, submit["command"]])
+
     def test_only_report_leaves_workspace(self):
         env = SimpleNamespace(container_id="a"*64, config=SimpleNamespace(executable="docker"))
         with tempfile.TemporaryDirectory() as tmp, patch.object(mining.subprocess, "run") as run:

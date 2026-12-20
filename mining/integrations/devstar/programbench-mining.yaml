@@ -15,7 +15,7 @@ agent:
     typical workflows, distinguishing built-in behavior from other tools in
     examples. Running --help is not a test of the features described there.
     B. Use that inventory to choose representative direct black-box probes of
-    the main modes plus a boundary. If the human limits the scope, keep the
+    the requested behavior plus a relevant boundary. If the human limits the scope, keep the
     full inventory but probe only within scope. Prepare small input files
     separately in /tmp; run each probe as its own tool call, exactly like
     ./executable --help # OBS-1
@@ -76,6 +76,8 @@ agent:
     Before submission, compare each matrix row with the boundaries section and
     its actual return, remove overclaims, and keep examples concise. Do not
     claim actual execution of an external pipeline unless directly observed.
+    Section 2 must contain ONLY the four-column table. In section 3 attach a literal
+    [实测 OBS-2] style citation to each example, using its actual recorded number.
     List scoped candidate requirements and evidence references, and what still
     needs confirmation. Do not implement the program. Submit with
     `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` as a separate command.
