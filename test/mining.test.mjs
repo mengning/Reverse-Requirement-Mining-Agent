@@ -129,10 +129,14 @@ test('conditional card guidance does not override an explicit ChatBot delivery r
   const body = {source: 'chatbot_tool', agent_capability_id: 'requirements-mining', chat_run_id: 'test',
     instruction: '实测 sd，发布为新需求工单。只要结果时就返回结果。', user_input: '实测 sd，把结果发到新的需求工单。'};
   for (const request of [body, {...body, user_input: '实测 sd，只要结果。'},
-    {...body, instruction: body.instruction + '本轮不建单。'}]) {
+    {...body, instruction: body.instruction + '本轮不建单。'},
+    {...body, instruction: '实测 sd。本轮只做探测与建单关单，不写规格、不提 PR。'},
+    {...body, instruction: '本轮只做实测并创建新需求工单。'},
+    {...body, instruction: '本轮只做探测与证据采集。'},
+    {...body, instruction: '本轮只做探测与建单。', user_input: '实测 sd，确认后再建单。'}]) {
     await handle({...event, body: request}, {...env, MINING_AGENT_STATE_DIR: os.tmpdir()});
   }
-  assert.deepEqual(modes, [false, true, true]);
+  assert.deepEqual(modes, [false, true, true, false, false, true, true]);
 });
 
 test('manual mention can use a named sample from its source Issue without repeating the name', async () => {

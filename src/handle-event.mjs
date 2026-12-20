@@ -12,7 +12,8 @@ const benchmarkName = /\bProgramBench[ \t]*(?:的[ \t]*)?(?:(?:官方[ \t]*)?(?:
 const alternativeName = /^[ \t]*(?:或(?:者)?|与|和|、|\/|\b(?:or|and)\b)[ \t]*`?[A-Za-z0-9]/i;
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
 const resultOnlyPattern = /(?:不(?:要|用|必|需要?|可以|准|允许)?|禁止|无需|不得|勿|(?<![分特])别)(?:再|为此|直接|自动|替我|帮我|把结果)?\s*(?:(?:创建|新建|生成|另建|发布|整理|建)(?:为|成|到|至)?\s*(?:一张|一个|个)?\s*(?:新(?:的)?\s*)?(?:中文)?(?:需求)?(?:工单|issue)|建单)|(?:只|仅)(?:要|需|需返回|返回|给出|产出|回复|展示|输出|给我)\s*(?:本次|挖掘|需求挖掘|实测)?\s*(?:结果|报告)|\b(?:do not|don't|never)\s+(?:create|open|publish)\s+(?:an?\s+|new\s+)*(?:issues?|tickets?)\b|\b(?:report|results?)\s+only\b/iu;
-const deferredPublication = /(?:先|本轮|这次)(?:只|仅)(?:做|进行)?(?:实测|探测|挖掘|测试|采集|验证)|(?:结果就绪后|确认后|下一阶段|另行授权后)再?[^。！？]{0,16}(?:建单|发布[^。！？]{0,8}工单|创建[^。！？]{0,8}工单)/u;
+// “只做探测与建单” limits the scope to two actions, not the first action alone.
+const deferredPublication = /(?:先|本轮|这次)(?:只|仅)(?:做|进行)?(?:实测|探测|挖掘|测试|采集|验证)(?!\s*(?:与|和|并且?|及|、)\s*(?:建单|(?:新建|创建|发布)(?:新的?)?(?:中文)?(?:需求)?工单))|(?:结果就绪后|确认后|下一阶段|另行授权后)再?[^。！？]{0,16}(?:建单|发布[^。！？]{0,8}工单|创建[^。！？]{0,8}工单)/u;
 const positiveInt = (value) => /^[1-9]\d*$/.test(String(value ?? '')) && Number.isSafeInteger(Number(value));
 const validRepository = (name) => typeof name === 'string' && name === name.trim() &&
   repoPattern.test(name) && name.split('/').every(part => part !== '.' && part !== '..');
