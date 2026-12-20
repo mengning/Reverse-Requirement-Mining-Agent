@@ -117,9 +117,10 @@ class ReportTest(unittest.TestCase):
             issue = mining.issue_from_result("sample", tmp, result_only=result_only)
             self.assertEqual(issue["title"], "sample 实测需求报告")
             expected = not result_only and mining.os.environ.get("MINING_SKIP_SPEC_HANDOFF") != "1"
-            self.assertEqual("下一步（需人工授权）：请 Spec Agent" in issue["body"], expected)
+            self.assertNotIn("Spec Agent", issue["body"])
+            self.assertEqual("下一步（需人工授权）：请对照仓库已有规格" in issue["body"], expected)
             if expected:
-                self.assertIn("若实测依据彼此冲突", issue["body"])
+                self.assertIn("若直接影响本次核心行为的实测证据冲突或不足", issue["body"])
             return issue["body"]
 
     def test_body_first_and_audited_appendix(self):

@@ -42,7 +42,7 @@ function authorizesSourceClosure(source) {
   if (/(?:不(?:要|得|必|用|能|可|应|需)?|别|禁止|勿|暂缓|暂不)(?:再|自动|立即|直接)?关(?:闭|单)|保持(?:本单|本工单|本任务单)?开启/u.test(prose)) return false;
   if (/(?:^|[。；;！!\n])[ \t]*(?:请)?(?:建单|创建新需求工单|发布新需求工单)后[，, \t]*(?:请)?关闭(?:本|原)(?:任务单|工单|单)[。！!]?[ \t]*$/mu.test(prose)) return true;
   if (/^(?:本单|本工单)(?:仅用于|只用于)需求挖掘[。；;]\s*(?:需求工单|新需求工单)(?:创建|发布|交付)后关闭本(?:工)?单[。！!]?\s*$/mu.test(prose)) return true;
-  return /(?:^|[。；;！!\n])[ \t]*(?:请)?(?:回贴|回帖|回填|贴回|回复)(?:(?:新需求工单|新工单|需求工单)的?)?链接(?:之)?后[，, \t]*(?:再)?关闭(?:本|原)(?:任务单|工单|单)(?:[，,]\s*(?:后续|然后|再)(?:交给|由|让)\s*Spec\s*Agent\s*(?:写|编写|整理)规格(?:并?(?:提|提交)\s*PR)?)?(?=[ \t]*(?:\r?$|[。！!]))/imu.test(prose);
+  return /(?:^|[。；;！!\n])[ \t]*(?:请)?(?:回贴|回帖|回填|贴回|回复)(?:(?:新需求工单|新工单|需求工单)的?)?链接(?:之)?后[，, \t]*(?:再)?关闭(?:本|原)(?:任务单|工单|单)(?:[，,]\s*(?:后续|然后|再)(?:(?:交给|由|让)\s*@?[\p{L}\d_.-]+(?:[ \t]+[\w.-]+)?\s*)?(?:写|编写|整理)规格(?:并?(?:提|提交)\s*PR)?)?(?=[ \t]*(?:\r?$|[。！!]))/imu.test(prose);
 }
 
 function lookupInstruction(instruction, supplemental, known, aliases, name) {
@@ -203,7 +203,14 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
       return needInput(summary + ' 未启动探测或建单。');
     }
     if (!String(credential ?? '').trim()) throw new Error('The delegated event has no service-account credential');
-    const resultOnly = [task?.instruction ?? body.instruction, body.user_input, !task ? body.command : undefined, source?.title, source?.body]
+    // A delegated instruction may repeat conditional guidance from the card.
+    // Never strip restrictions from the user's words or infer a publishing grant.
+    const instruction = String(task?.instruction ?? body.instruction ?? '');
+    const requestedIssue = chat && /(?:建成|创建|建|发布到|发布为|发到)(?:一张|一个)?(?:新的?)?(?:中文)?(?:需求)?工单/u.test(body.user_input ?? '');
+    const deliveryInstruction = requestedIssue
+      ? instruction.replace(/(?:只|仅)(?:要|需)(结果|报告)时(?:就|只)?返回\1(?=[。；\n]|$)/gu, '')
+      : instruction;
+    const resultOnly = [deliveryInstruction, body.user_input, !task ? body.command : undefined, source?.title, source?.body]
       .some(value => typeof value === 'string' && (resultOnlyPattern.test(value) || deferredPublication.test(value)));
     const stateRoot = env.MINING_AGENT_STATE_DIR || path.join(env.AGENT_REPO_PATH || '', '.devstar', 'runtime', 'mining');
     if (!path.isAbsolute(stateRoot)) throw new Error('Mining needs an absolute persistent AGENT_REPO_PATH or MINING_AGENT_STATE_DIR');
@@ -222,13 +229,13 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
       .map(v => String(v ?? '').trim()).find(v => v.length > 0) || '';
     if (userScope) childEnv.MINING_SCOPE = userScope.slice(0, 3000);
     else if (env.MINING_SCOPE) childEnv.MINING_SCOPE = env.MINING_SCOPE;
-    // The mining stage must not publish a PR itself. A separate request to
-    // propose Spec approval can still be explicit in the original human input.
-    const human = [body.user_input, source?.title, source?.body, !task && body.command];
-    const wantsSpecReview = human.some(value => typeof value === 'string' &&
-      /(?:交给|由|让|请|调用)\s*@?spec[- ]?agent[^。！？\n]{0,40}(?:提|提交|发起|创建)\s*(?:评审)?\s*PR\b/iu.test(value));
-    const skipHandoff = [...human, !wantsSpecReview && (task?.instruction ?? body.instruction)]
-      .some(value => typeof value === 'string' && /(?:[只仅]建单|(?:不要|不用|无需|禁止|不允许|别|不|不得)(?:再|自动|直接)?(?:提|提出|提交|创建|发起|发布|生成|开|发)(?:规格|评审)?\s*PR\b|do not (?:create|open) (?:a )?PR\b)/iu.test(value));
+    // Only the original requester can ask for the next deliverable. The
+    // mining instruction may independently forbid this agent from publishing it.
+    const human = [body.user_input, source?.title, source?.body, !task && body.command]
+      .filter(value => typeof value === 'string').join('\n');
+    const wantsReview = /(?:写|编写|整理|生成|补充|交付)(?:候选)?规格[^。！？\n]{0,24}(?:提|提交|发起|创建)\s*(?:评审)?\s*PR\b|(?:提|提交|发起|创建)\s*(?:候选)?规格(?:评审)?\s*PR\b/iu;
+    const noReview = /[只仅]建单|(?:不需要|不要|不用|无需|禁止|不允许|别|不|不得|暂缓|暂不|勿)(?:再|自动|直接)?\s*(?:(?:写|编写|整理|生成|补充|交付)(?:候选)?规格|(?:提出|提交|提|创建|发起|发布|生成|开|发|写)\s*(?:候选)?(?:规格)?(?:评审)?\s*PR\b)|do not (?:create|open) (?:a )?PR\b/iu;
+    const skipHandoff = !wantsReview.test(human) || noReview.test(human);
     if (skipHandoff) childEnv.MINING_SKIP_SPEC_HANDOFF = '1';
     const sourceIssue = issueDelegation ? Number(sourceNumber) : undefined;
     const receipt = await pipeline(instance, state, repository, {signal, sourceIssue, resultOnly, recoverIncomplete: true, env: {

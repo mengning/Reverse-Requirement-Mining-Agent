@@ -119,6 +119,22 @@ test('repository chat card accepts a plain instruction without a legacy command'
   assert.equal(calls, 2);
 });
 
+test('conditional card guidance does not override an explicit ChatBot delivery request', async () => {
+  const id = 'chmln__sd.87d1ba5';
+  const modes = [];
+  const handle = createHandler({catalog: [id], pipeline: async (_, __, ___, options) => {
+    modes.push(options.resultOnly);
+    return options.resultOnly ? {report: {body: 'observed'}} : {number: 7, issue_url: origin + '/' + repository + '/issues/7'};
+  }});
+  const body = {source: 'chatbot_tool', agent_capability_id: 'requirements-mining', chat_run_id: 'test',
+    instruction: '实测 sd，发布为新需求工单。只要结果时就返回结果。', user_input: '实测 sd，把结果发到新的需求工单。'};
+  for (const request of [body, {...body, user_input: '实测 sd，只要结果。'},
+    {...body, instruction: body.instruction + '本轮不建单。'}]) {
+    await handle({...event, body: request}, {...env, MINING_AGENT_STATE_DIR: os.tmpdir()});
+  }
+  assert.deepEqual(modes, [false, true, true]);
+});
+
 test('manual mention can use a named sample from its source Issue without repeating the name', async () => {
   const gron = 'tomnomnom__gron.88a6234';
   const body = {source: 'issue_comment', source_event: 'issue_comment', issue: {number: 4}, command: '你来决定'};
@@ -630,10 +646,19 @@ test('forwards scoped user instruction into childEnv.MINING_SCOPE and bounds len
   const result = await restricted({...event, body: {command: '/mine ' + gron, user_input: '实测 gron 后发布新工单，不提交 PR。'}}, opts);
   assert.match(result.summary, /#33/);
   assert.doesNotMatch(result.summary, /规格编写/);
+  for (const limit of ['不需要提 PR', '不要写规格并提交 PR', '禁止提交规格评审 PR']) {
+    await restricted({...event, body: {command: '/mine ' + gron,
+      user_input: '实测 gron 发布新工单。原计划写规格并提交 PR，但本轮' + limit}}, opts);
+  }
   const scoped = {command: '/mine ' + gron, instruction: '实测并建单。不编写规格、不提交 PR。',
     user_input: '实测 gron 建单，后续交给 Spec Agent 写规格提 PR。'};
   const handoff = await handle({...event, body: scoped}, opts);
   assert.match(handoff.summary, /规格编写/);
+  for (const user_input of ['实测 gron 建单，再写规格提 PR。', '实测 gron 建单，交给文档助手整理规格并提交 PR。', '实测 gron 建单，提规格 PR。']) {
+    const next = await handle({...event, body: {...scoped, user_input}}, opts);
+    assert.match(next.summary, /规格编写/);
+  }
+  await restricted({...event, body: {...scoped, user_input: '实测 gron 后建单。', instruction: '生成规格提 PR。'}}, opts);
   const denied = await handle({...event, body: {...scoped, user_input: scoped.user_input + '改为不要提 PR。'}}, opts);
   assert.doesNotMatch(denied.summary, /规格编写/);
 });

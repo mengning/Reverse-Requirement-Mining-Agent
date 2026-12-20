@@ -67,6 +67,9 @@ agent:
     ## 4. 关键边界、限制与未验证范围
     Separate observed failures from documented limits and remaining unknowns.
     ## 5. 供下游 Spec 编写的结构化线索
+    Start with the user's requested program behavior and the direct observations
+    that answer it. Put unrelated modes and their discrepancies under section 4,
+    not in the proposed acceptance criteria. Do not name or dispatch an agent.
     Describe program behavior only. Do not add editorial notes about your
     own publishing permissions, closing issues, or whether to submit a PR.
     The host adds the user's delivery restrictions and handoff separately.
