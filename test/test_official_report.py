@@ -159,6 +159,14 @@ class ReportTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.issue(valid.replace("[实测 OBS-7]", "[实测 OBS-7；另见 OBS-999]"))
 
+    def test_reject_numbered_compound_before_execution(self):
+        for command in ["printf hi; cd /workspace && ./executable x # OBS-4",
+                        "./executable x | cat # OBS-2", "cat /tmp/out # OBS-2\n"]:
+            self.assertTrue(mining.invalid_probe(command))
+        for command in ["printf hello > /tmp/x", "./executable -p a b /tmp/x # OBS-4",
+                        "cat <<'EOF' > report\n./executable x # OBS-2\nEOF"]:
+            self.assertFalse(mining.invalid_probe(command))
+
     def test_stdin_fixture_is_a_direct_invocation(self):
         cmd = "./executable -F '.' '-' < /tmp/sd_dot.txt # OBS-7"
         self.assertIn(cmd, self.issue(commands=(cmd,)))

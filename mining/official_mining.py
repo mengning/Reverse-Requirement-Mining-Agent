@@ -102,6 +102,12 @@ def direct_reference_command(command, executable):
                 not any("$(" in token or "`" in token for token in tokens))
 
 
+def invalid_probe(command):
+    # Leave unnumbered fixture setup and report heredocs to the official runner.
+    return bool(re.search(r"[ \t]+# OBS-\d+[ \t]*\Z", command.rstrip()) and
+                not direct_reference_command(command, "executable"))
+
+
 def confirmed_reference_result(command, code, output, executable):
     if not isinstance(code, int) or code in (126, 127):
         return False
@@ -412,6 +418,7 @@ def run(instance, output, model):
         if preflight_image != pinned_image:
             raise ValueError("官方任务标签与锁定镜像不一致，未调用模型")
     config["environment"]["run_args"].extend(["--pull", "never"])
+    config["environment"]["environment_class"] = "__main__.ProbeEnvironment"
     restored_source = os.environ.get("MINING_OFFICIAL_RECOVERY_SOURCE", "")
     if restored_source:
         if not pinned_image:
@@ -476,6 +483,17 @@ if __name__ == "__main__":
         sys.exit(0)
     if sys.argv[1:2] == ["--official-runner"]:
         from minisweagent.run.benchmarks import programbench
+        from minisweagent.environments.docker import DockerEnvironment
+
+        class ProbeEnvironment(DockerEnvironment):
+            def execute(self, action, *args, **kwargs):
+                if invalid_probe(action["command"]):
+                    return {"returncode": -1, "output": "", "exception_info": (
+                        "Not executed. Invalid OBS probe; do not cite it. Prepare the fixture "
+                        "in a separate unnumbered tool call, then run only ./executable "
+                        "with its arguments and the OBS comment. No chaining or pipes.")}
+                return super().execute(action, *args, **kwargs)
+
         del sys.argv[1]
         programbench.copy_submission = export_report
         programbench.app()
