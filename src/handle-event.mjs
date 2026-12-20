@@ -7,7 +7,7 @@ import {readFixedProbes} from './fixed-probes.mjs';
 const instancePattern = /^[A-Za-z0-9._-]+__[A-Za-z0-9._-]+\.[0-9a-f]{7,40}$/;
 const instructionInstance = /(?<![A-Za-z0-9._-])[A-Za-z0-9._-]+__[A-Za-z0-9._-]+\.[0-9a-f]{7,40}(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/g;
 const programName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const officialSampleName = /官方[ \t]*`?([A-Za-z0-9][A-Za-z0-9._-]*)`?[ \t]*(?=样例|示例|实例|实测)/gi;
+const officialSampleName = /官方[ \t]*`?([A-Za-z0-9][A-Za-z0-9._-]*)`?[ \t]*(?=样例|示例|实例|实测|的|[（(]|-(?=[A-Za-z-])|或|和|与|、)/gi;
 const benchmarkName = /\bProgramBench[ \t]*(?:的[ \t]*)?(?:(?:官方[ \t]*)?(?:任务目录|目录|样例|实例|参考程序|程序|任务)(?:中|里)?(?:的)?[ \t]*|官方[ \t]+|(?:official[ \t]+)?(?:sample|instance|program)[ \t]+)?`?([A-Za-z0-9][A-Za-z0-9._-]*)`?/gi;
 const alternativeName = /^[ \t]*(?:或(?:者)?|与|和|、|\/|\b(?:or|and)\b)[ \t]*`?[A-Za-z0-9]/i;
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
@@ -41,7 +41,7 @@ function authorizesSourceClosure(source) {
   const prose = source.body.replace(/^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}\1[ \t]*\r?$|(?![\s\S]))/gmu, '')
     .replace(/^(?:[ \t]*>| {4}|\t).*$/gmu, '');
   if (/(?:不(?:要|得|必|用|能|可|应|需)?|别|禁止|勿|暂缓|暂不)(?:再|自动|立即|直接)?关(?:闭|单)|保持(?:本单|本工单|本任务单)?开启/u.test(prose)) return false;
-  if (/(?:^|[。；;！!\n])[ \t]*(?:请)?(?:建单|创建新需求工单|发布新需求工单)后[，, \t]*(?:请)?关闭(?:本|原)(?:任务单|工单|单)[。！!]?[ \t]*$/mu.test(prose)) return true;
+  if (/(?:^|[。；;！!\n])[ \t]*(?:请)?(?:建单|创建新需求工单|发布新需求工单|新需求工单(?:创建|发布))后[，, \t]*(?:请)?关闭(?:本|原)(?:任务单|工单|单)(?:[。；;！!][ \t]*(?:再|然后|接着|后续)(?:编写|写|整理)?规格并?(?:提|提交)\s*PR)?[。！!]?[ \t]*$/imu.test(prose)) return true;
   if (/^(?:本单|本工单)(?:仅用于|只用于)需求挖掘[。；;]\s*(?:需求工单|新需求工单)(?:创建|发布|交付)后关闭本(?:工)?单[。！!]?\s*$/mu.test(prose)) return true;
   return /(?:^|[。；;！!\n])[ \t]*(?:请)?(?:回贴|回帖|回填|贴回|回复)(?:(?:新需求工单|新工单|需求工单)的?)?链接(?:之)?后[，, \t]*(?:再)?关闭(?:本|原)(?:任务单|工单|单)(?:[，,]\s*(?:后续|然后|再)(?:(?:交给|由|让)\s*@?[\p{L}\d_.-]+(?:[ \t]+[\w.-]+)?\s*)?(?:写|编写|整理)规格(?:并?(?:提|提交)\s*PR)?)?(?=[ \t]*(?:\r?$|[。！!]))/imu.test(prose);
 }

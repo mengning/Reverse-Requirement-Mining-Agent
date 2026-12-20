@@ -298,6 +298,8 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
     '请测 ProgramBench 官方 gron。',
     '请在隔离环境实测 ProgramBench 官方参考程序 gron，重点覆盖嵌套 JSON 转换场景。',
     '用官方 gron 实测一下嵌套 JSON 转换，结果建成需求工单。',
+    '帮我实测官方 gron 的 -m 单色转换。',
+    '目标程序：官方 gron（JSON 展开工具，ProgramBench 官方参考程序）。',
     '用官方 gron 样例测一下单色 JSON 转换，把结果建成中文需求工单。',
     '用官方 `gron` 示例实测。',
     '测一下 gron，把结果建成中文需求工单。',
@@ -310,6 +312,7 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
     '用 ProgramBench 官方目录中的 unknown，参考 gron。',
     '用 ProgramBench 官方目录中的 gron 和 ProgramBench 的 sd。',
     '用官方 gron 样例或 sd 样例。',
+    '用官方 gron 或 sd 的默认参数。',
     '实测 ProgramBench 官方参考程序 gron 或 sd。',
     '用官方 unknown 样例，参考 gron。',
     '测一下 gron 或 sd。',
@@ -317,7 +320,7 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
   ]) {
     assert.equal((await handle({...event, body: {...body, instruction}}, options)).status, 'input_required');
   }
-  assert.equal(calls, 9);
+  assert.equal(calls, 11);
 });
 
 test('a pre-publication failure preserves diagnostics and permits one successful replay', async t => {
@@ -585,6 +588,11 @@ test('issue and ChatBot use the same publication path; only the opted-in task is
   issueBody = '测一下 gron。建单后关闭本工单。';
   await handle({...event, event_id: 44, body: issue}, opts);
   assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
+  for (const [i, text] of ['建单后关闭本工单。再写规格提 PR。','新需求工单创建后关闭本工单。然后编写规格并提交 PR。'].entries()) {
+    issueBody = '实测 gron。' + text;
+    await handle({...event, event_id: 50+i, body: issue}, opts);
+    assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
+  }
   issueBody = '请用 ProgramBench 官方 sd 实测 -F 替换星号，把结果发布为新的中文需求工单。回贴链接后关闭本工单，后续交给 Spec Agent 写规格提 PR。';
   await handle({...event, event_id: 45, body: issue}, opts);
   assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
