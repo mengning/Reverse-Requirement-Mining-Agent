@@ -207,10 +207,16 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
     // A delegated instruction may repeat conditional guidance from the card.
     // Never strip restrictions from the user's words or infer a publishing grant.
     const instruction = String(task?.instruction ?? body.instruction ?? '');
-    const requestedIssue = chat && /(?:建成|创建|建|发布到|发布为|发到)(?:一张|一个)?(?:新的?)?(?:中文)?(?:需求)?工单/u.test(body.user_input ?? '');
-    const deliveryInstruction = requestedIssue
+    const issueDelivery = /(?:建成|创建|建|发布到|发布为|发到)(?:一张|一个)?(?:新的?)?(?:中文)?(?:需求)?工单/u;
+    const requestedIssue = chat && issueDelivery.test(body.user_input ?? '');
+    let deliveryInstruction = requestedIssue
       ? instruction.replace(/(?:只|仅)(?:要|需)(结果|报告)时(?:就|只)?返回\1(?=[。；\n]|$)/gu, '')
       : instruction;
+    // A restriction on *other* work cannot grant issue creation by itself.
+    // Check the unmodified user input and every separate veto below.
+    if (requestedIssue && issueDelivery.test(instruction)) {
+      deliveryInstruction = deliveryInstruction.replace(/(?:本次|本轮|这次)不建单(?:之外|以外)的其[它他]交付(?=[：:。；\n]|$)/gu, '');
+    }
     const resultOnly = [deliveryInstruction, body.user_input, !task ? body.command : undefined, source?.title, source?.body]
       .some(value => typeof value === 'string' && (resultOnlyPattern.test(value) || deferredPublication.test(value)));
     const stateRoot = env.MINING_AGENT_STATE_DIR || path.join(env.AGENT_REPO_PATH || '', '.devstar', 'runtime', 'mining');

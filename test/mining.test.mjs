@@ -139,6 +139,27 @@ test('conditional card guidance does not override an explicit ChatBot delivery r
   assert.deepEqual(modes, [false, true, true, false, false, true, true]);
 });
 
+test('excluding other deliverables is not a publication veto when both approvals name the issue', async () => {
+  const modes = [];
+  const handle = createHandler({catalog: ['tomnomnom__gron.88a6234'], pipeline: async (_, __, ___, options) => {
+    modes.push(options.resultOnly);
+    return options.resultOnly ? {report: {body: 'observed'}} : {number: 7, issue_url: origin + '/' + repository + '/issues/7'};
+  }});
+  const request = '用官方 gron 样例看看数组文件怎么展开。把实测结果发到新的中文需求工单，再写规格并提交 PR。';
+  const scope = '本次不建单之外的其它交付：只记录待授权交付目标，不要自行创建 PR。';
+  const approved = '实测 gron。将实测结果发布为一个新的中文需求工单。\n4. ' + scope;
+  for (const [user_input,instruction] of [
+    [request,approved], [request,approved+'但本次不建单。'], [request,'实测 gron。'+scope],
+    [request+'先不要建单。',approved], ['只试试 gron。',approved],
+    [request,'实测 gron，发布为新需求工单。本次不建单，之外的其它交付另议。'],
+    [request,'实测 gron，确认后再创建新需求工单。'+scope],
+  ]) {
+    await handle({...event, body: {source:'chatbot_tool',agent_capability_id:'requirements-mining',chat_run_id:'chat',
+      instruction,user_input}}, {...env, MINING_AGENT_STATE_DIR:os.tmpdir()});
+  }
+  assert.deepEqual(modes, [false,true,true,true,true,true,true]);
+});
+
 test('manual mention can use a named sample from its source Issue without repeating the name', async () => {
   const gron = 'tomnomnom__gron.88a6234';
   const body = {source: 'issue_comment', source_event: 'issue_comment', issue: {number: 4}, command: '你来决定'};
