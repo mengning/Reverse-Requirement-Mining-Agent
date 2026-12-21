@@ -119,6 +119,58 @@ test('repository chat card accepts a plain instruction without a legacy command'
   assert.equal(calls, 2);
 });
 
+test('publishing observations is separate from authoring a PR; explicit vetoes win', async () => {
+  const modes = [];
+  let body = '实测结果发布到新的中文需求工单。后续提规格 PR。';
+  const handle = createHandler({catalog:['tomnomnom__gron.88a6234'],
+    readIssue:async () => ({number:4,title:'gron 对象转换',body}),
+    pipeline:async (_, __, ___, options) => {
+      modes.push(options.resultOnly);
+      return options.resultOnly ? {report:{body:'report'}} : {number:7,issue_url:origin+'/'+repository+'/issues/7'};
+    }});
+  const issue = {number:4};
+  const publish = '实测 gron，将实测结果发布为新的中文需求工单。';
+  const scope = '只要实测结果，不编写规格 PR，不提交规格或修改仓库文档。';
+  const run = instruction => handle({...event,delivery_id:'case-4',body:{source:'agent_command',issue,
+    task:{version:'agent-task/v1',id:'case-4',instruction,source:{type:'issue',source_event:'issue_comment',issue}}}},
+    {...env,MINING_AGENT_STATE_DIR:os.tmpdir()});
+  await run(publish+scope);
+  await run(publish+scope+'不建单。');
+  await run(publish+'只要实测结果。');
+  await run('实测 gron。'+scope);
+  const ordered = '实测 gron。结果就绪后按你的默认方式发布一份中文需求工单。';
+  await run(ordered);
+  await run('实测 gron。不要发布一份中文需求工单。'+scope);
+  const original = body;
+  body += '不要发布一份中文需求工单。';
+  await run(ordered);
+  body = original;
+  await run(ordered.replace('按你的默认方式','经用户确认后再'));
+  await run(ordered+'确认后再建单。');
+  await run('实测 gron。先只做实测，结果就绪后发布一份中文需求工单。');
+  body += '只要实测结果，不创建工单。';
+  await run(publish+scope);
+  body = '测一下 gron。';
+  await run(publish+scope);
+  assert.deepEqual(modes,[false,true,true,true,false,true,true,true,true,true,true,true]);
+  body = '用官方 gron 样例实测后新建中文需求工单。建单后关闭本工单。';
+  const limit = '只要实测结果之外不额外产出；本阶段不编写规格。';
+  const plan = '实测 gron，发布为一份新的中文需求工单并回贴链接。' + limit;
+  await run(plan);
+  await run(plan + '不要建单。');
+  await run('实测 gron。' + limit);
+  body += '不要建单。';
+  await run(plan);
+  assert.deepEqual(modes.slice(-4), [false, true, true, true]);
+  body = original;
+  const conditional = '只要实测结果时，不额外产出其他工单或修改。';
+  await run(publish + conditional);
+  await run(publish + conditional + '等用户确认后再建单。');
+  body += conditional;
+  await run(publish + conditional);
+  assert.deepEqual(modes.slice(-3), [false, true, true]);
+});
+
 test('conditional card guidance does not override an explicit ChatBot delivery request', async () => {
   const id = 'chmln__sd.87d1ba5';
   const modes = [];
@@ -347,6 +399,30 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
     assert.equal((await handle({...event, body: {...body, instruction}}, options)).status, 'input_required');
   }
   assert.equal(calls, 13);
+});
+
+test('a repeated tool format error stops before publication and gives a safe next step', async t => {
+  const state = await mkdtemp(path.join(os.tmpdir(), 'mining-format-'));
+  t.after(() => rm(state, {recursive:true, force:true}));
+  const handle = createHandler({catalog:['tomnomnom__gron.88a6234'],
+    pipeline: (id, dir, repo, options) => runOfficialPipeline(id, dir, repo, {...options,
+      request: async (_url, request) => {
+        assert.notEqual(request.method, 'POST');
+        return Response.json({full_name: repository, has_issues:true});
+      },
+      run: async (instance, output) => {
+        await mkdir(path.join(output,instance), {recursive:true});
+        await writeFile(path.join(output,instance,instance+'.traj.json'), JSON.stringify({
+          instance_id:instance, info:{exit_status:'RepeatedFormatError'}, messages:['private-trace']}));
+        throw Error('private-error');
+      },
+    })});
+  const body = {source:'chatbot_tool', agent_card_id:5, chat_run_id:'x', chat_session_id:'z',
+    instruction:'实测官方 gron 并建需求工单。',user_input:'测一下官方 gron 样例，建需求工单。'};
+  const reply = await handle({...event,body}, {...env,MINING_AGENT_STATE_DIR:state});
+  assert.equal(reply.status,'failed');
+  assert.match(reply.summary,/未发布新工单.*工具调用格式/);
+  assert.doesNotMatch(JSON.stringify(reply),/private|RepeatedFormatError/);
 });
 
 test('a pre-publication failure preserves diagnostics and permits one successful replay', async t => {

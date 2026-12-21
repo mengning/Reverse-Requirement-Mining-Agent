@@ -21,6 +21,26 @@ TABLE = """| 功能模块 | 关键参数/入口 | 核心行为简述 | 本次状
 | 终端 | tty | 颜色交互 | 未探索 |"""
 
 
+class CleanupTests(unittest.TestCase):
+    def test_only_confirmed_auto_removal_is_safe(self):
+        cid = "f9b9fd533cbf"
+        label = "devstar-mining-run=" + "a"*32
+        missing = "Error response from daemon: No such container: " + cid
+        for error, remaining, ok in [(missing, [], True), (missing, [cid], False),
+                                     (missing+"1", [], False), ("permission denied", [], False),
+                                     (missing+"\nconnection lost", [], False), ("", [], False)]:
+            failure = mining.subprocess.CalledProcessError(1, "docker", stderr=error)
+            with self.subTest(error=error, remaining=remaining), \
+                 patch.object(mining, "labeled_containers", side_effect=[[cid],remaining]) as listing, \
+                 patch.object(mining.subprocess, "run", side_effect=failure):
+                if ok:
+                    mining.stop_probes(label, {})
+                    self.assertEqual(listing.call_count, 2)
+                else:
+                    with self.assertRaises(mining.subprocess.CalledProcessError):
+                        mining.stop_probes(label, {})
+
+
 def report():
     parts = ["让人按行搜索 JSON 字段。", TABLE, "本例给出一行路径 [实测 OBS-7]。",
              "还没确认终端着色。", "只将此例交给规格维护。"]
@@ -29,6 +49,18 @@ def report():
 
 
 class ReportTest(unittest.TestCase):
+    def test_rewritten_failed_fixture_needs_new_direct_probe(self):
+        checks = mining.FixtureChecks()
+        checks.record("./executable /tmp/input.json # OBS-2", 3, "unexpected EOF")
+        checks.check()  # A deliberate invalid-input test remains valid.
+        checks.record("printf '{}' > /tmp/input.json", 0, "")
+        checks.record("cat /tmp/input.json", 0, "{}")
+        checks.record("./executable /tmp/other.json # OBS-3", 0, "ok")
+        with self.assertRaisesRegex(ValueError, "重新直接调用"):
+            checks.check()
+        checks.record("./executable /tmp/input.json # OBS-4", 0, "json = {};")
+        checks.check()
+
     def test_submission_preflight_cannot_invent_or_share_evidence(self):
         commands = []
 
@@ -99,6 +131,9 @@ class ReportTest(unittest.TestCase):
         with patch.dict(mining.os.environ, MINING_REQUESTED_OPTIONS="-u --private-not-in-report abc"):
             body = self.issue()
             self.assertIn("原请求提及的选项：`-u`。", body)
+            self.assertLess(body.index("本轮交付范围"), body.index("下一步（需人工授权）"))
+            self.assertIn("辅助选项可作为测试条件", body)
+            self.assertNotIn("本轮交付范围", self.issue(result_only=True))
             self.assertNotIn("--private", body)
             self.assertNotIn("原请求提及的选项", self.issue(result_only=True))
 

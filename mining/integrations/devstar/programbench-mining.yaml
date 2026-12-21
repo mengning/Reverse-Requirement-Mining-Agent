@@ -32,6 +32,10 @@ agent:
     first write the input text to a `/tmp/*.txt` file in a separate non-OBS
     preparation command, then run a single direct command like
     `./executable --ungron /tmp/flat.txt # OBS-5`.
+    Start with the smallest valid input that exhibits the requested behavior.
+    If an intended success case fails to parse, check the fixture syntax,
+    simplify it and run the corrected file with a new OBS number before writing
+    the report. Rewriting a file alone does not establish the new result.
     For a composed workflow, prepare inputs from the preceding observed result,
     name any manual selection as such, and distinguish the
     external step from the reference program and test its relevant stages.
@@ -70,6 +74,9 @@ agent:
     Start with the user's requested program behavior and the direct observations
     that answer it. Put unrelated modes and their discrepancies under section 4,
     not in the proposed acceptance criteria. Do not name or dispatch an agent.
+    An option used only to prepare input or display the result is a test
+    condition, not an independent requirement. Do not turn the behavior of
+    that helper option into a separate goal unless the user requested it.
     Describe program behavior only. Do not add editorial notes about your
     own publishing permissions, closing issues, or whether to submit a PR.
     The host adds the user's delivery restrictions and handoff separately.
@@ -110,7 +117,7 @@ model:
     {% if output.exception_info %}<exception>{{ output.exception_info }}</exception>{% endif %}
     <returncode>{{ output.returncode }}</returncode>
     <output>{{ output.output[:10000] }}</output>
-    {% if n_model_calls is defined and n_model_calls >= 10 %}
+    {% if n_model_calls is defined and n_model_calls >= 9 %}
     <IMPORTANT>
     Exploration budget is exhausted. Do not run any more probes. Use the
     observations already collected to finish /workspace/requirements-mining.md.

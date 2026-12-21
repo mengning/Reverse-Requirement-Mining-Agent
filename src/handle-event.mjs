@@ -11,7 +11,7 @@ const officialSampleName = /官方[ \t]*`?([A-Za-z0-9][A-Za-z0-9._-]*)`?[ \t]*(?
 const benchmarkName = /\bProgramBench[ \t]*(?:的[ \t]*)?(?:(?:官方[ \t]*)?(?:任务目录|目录|样例|实例|参考程序|程序|任务)(?:中|里)?(?:的)?[ \t]*|官方[ \t]+|(?:official[ \t]+)?(?:sample|instance|program)[ \t]+)?`?([A-Za-z0-9][A-Za-z0-9._-]*)`?/gi;
 const alternativeName = /^[ \t]*(?:或(?:者)?|与|和|、|\/|\b(?:or|and)\b)[ \t]*`?[A-Za-z0-9]/i;
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
-const resultOnlyPattern = /(?:不(?:要|用|必|需要?|可以|准|允许)?|禁止|无需|不得|勿|(?<![分特])别)(?:再|为此|直接|自动|替我|帮我|把结果)?\s*(?:(?:创建|新建|生成|另建|发布|整理|建)(?:为|成|到|至)?\s*(?:一张|一个|个)?\s*(?:新(?:的)?\s*)?(?:中文)?(?:需求)?(?:工单|issue)|建单)|(?:只|仅)(?:要|需|需返回|返回|给出|产出|回复|展示|输出|给我)\s*(?:本次|挖掘|需求挖掘|实测)?\s*(?:结果|报告)|\b(?:do not|don't|never)\s+(?:create|open|publish)\s+(?:an?\s+|new\s+)*(?:issues?|tickets?)\b|\b(?:report|results?)\s+only\b/iu;
+const resultOnlyPattern = /(?:不(?:要|用|必|需要?|可以|准|允许)?|禁止|无需|不得|勿|(?<![分特])别)(?:再|为此|直接|自动|替我|帮我|把结果)?\s*(?:(?:创建|新建|生成|另建|发布|整理|建)(?:为|成|到|至)?\s*(?:一张|一个|一份|个)?\s*(?:新(?:的)?\s*)?(?:中文)?(?:需求)?(?:工单|issue)|建单)|(?:只|仅)(?:要|需|需返回|返回|给出|产出|回复|展示|输出|给我)\s*(?:本次|挖掘|需求挖掘|实测)?\s*(?:结果|报告)|\b(?:do not|don't|never)\s+(?:create|open|publish)\s+(?:an?\s+|new\s+)*(?:issues?|tickets?)\b|\b(?:report|results?)\s+only\b/iu;
 // “只做探测与建单” limits the scope to two actions, not the first action alone.
 const deferredPublication = /(?:先|本轮|这次)(?:只|仅)(?:做|进行)?(?:实测|探测|挖掘|测试|采集|验证)(?!\s*(?:与|和|并且?|及|、)\s*(?:建单|(?:新建|创建|发布)(?:新的?)?(?:中文)?(?:需求)?工单))|(?:结果就绪后|确认后|下一阶段|另行授权后)再?[^。！？]{0,16}(?:建单|发布[^。！？]{0,8}工单|创建[^。！？]{0,8}工单)/u;
 const positiveInt = (value) => /^[1-9]\d*$/.test(String(value ?? '')) && Number.isSafeInteger(Number(value));
@@ -220,6 +220,17 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
     if (requestedIssue && issueDelivery.test(instruction)) {
       deliveryInstruction = deliveryInstruction.replace(/(?:本次|本轮|这次)不建单(?:之外|以外)的其[它他]交付(?=[：:。；\n]|$)/gu, '');
     }
+    // A planner may limit the work product to findings (not writing a PR)
+    // while explicitly authorizing their publication. Never edit a human veto.
+    if (task && (issueDelivery.test(instruction) || /发布(?:为|到)?(?:一份|一张|一个)?(?:新的?)?(?:中文)?(?:需求)?工单/u.test(instruction)) &&
+        [body.user_input, source?.body, source?.title].some(text => issueDelivery.test(text ?? ''))) {
+      // "Once results are ready, publish" orders the steps. A human
+      // confirmation, deferred grant or explicit result-only limit still wins.
+      deliveryInstruction = deliveryInstruction
+        .replace(/(?:只|仅)(?:要|需)(?:实测|挖掘)?(?:结果|报告)(?=(?:时[，,]?\s*不额外产出其[他它]工单|(?:之外|以外)不额外产出(?=[，,。；;\n]|$)))/gu, '')
+        .replace(/结果就绪后(?=(?:按(?:你的?)?默认方式|直接|立即|就)?(?:发布|创建|新建|建单))/gu, '')
+        .replace(/(?:只|仅)(?:要|需)(?:实测|挖掘)结果(?=[，,；;]\s*不(?:编写|撰写|提交|创建|写|提)(?:规格(?:文档)?)?\s*PR\b)/giu, '');
+    }
     const resultOnly = [deliveryInstruction, body.user_input, !task ? body.command : undefined, source?.title, source?.body]
       .some(value => typeof value === 'string' && (resultOnlyPattern.test(value) || deferredPublication.test(value)));
     const stateRoot = env.MINING_AGENT_STATE_DIR || path.join(env.AGENT_REPO_PATH || '', '.devstar', 'runtime', 'mining');
@@ -255,6 +266,14 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
       ...childEnv, DEVSTAR_URL: platform.origin, GITHUB_SERVER_URL: platform.origin, DEVSTAR_TOKEN: credential,
       MINING_EXECUTION_LABEL: `devstar-mining-run=${randomUUID().replaceAll('-', '')}`,
     }});
+    if (receipt?.failure === 'probe_limit') {
+      return {status: 'failed', result: {status: 'failed'},
+        summary: '需求挖掘未完成。运行器在提交报告前已达到调用限制，未发布新工单。请缩小本次要验证的功能范围，再发起挖掘。'};
+    }
+    if (receipt?.failure === 'invalid_probe_format') {
+      return {status: 'failed', result: {status: 'failed'},
+        summary: '需求挖掘未完成。模型连续返回了运行器无法识别的操作，未生成可核验的报告，也未发布新工单。请维护者检查模型的工具调用格式，修复后再发起挖掘。'};
+    }
     if (resultOnly) {
       if (!receipt.report?.body?.trim()) throw Error('Exploration did not return a report');
       return {summary: chat ? '需求挖掘完成，未创建工单。' : `需求挖掘完成（未创建工单）：\n\n${receipt.report.body}`,

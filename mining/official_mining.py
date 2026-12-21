@@ -162,6 +162,21 @@ def labeled_containers(label, env):
     return containers
 
 
+def stop_probes(label, env):
+    containers = labeled_containers(label, env)
+    if not containers:
+        return
+    try:
+        subprocess.run(["docker", "stop", *containers], env=env, check=True,
+                       capture_output=True, text=True, timeout=60)
+    except subprocess.CalledProcessError as error:
+        # The official runner uses --rm and can finish between ps and stop.
+        missing = {f"Error response from daemon: No such container: {cid}" for cid in containers}
+        errors = (error.stderr or "").strip().splitlines()
+        if not errors or not set(errors) <= missing or labeled_containers(label, env):
+            raise
+
+
 def actual_image(container, expected_reference, env):
     result = subprocess.run(["docker", "inspect", "--format", "{{.Image}} {{.Config.Image}}", container],
                             env=env, check=True, capture_output=True, text=True, timeout=30)
@@ -207,6 +222,40 @@ def export_report(env, dest):
         target.write(data)
 
 
+class FixtureChecks:
+    """A rewritten failed input needs its own observation, not the old error."""
+
+    def __init__(self):
+        self.failed = set()
+        self.stale = set()
+
+    def record(self, command, code, output, executable="executable"):
+        if REPORT in command:
+            return
+        if confirmed_reference_result(command, code, output, executable):
+            try:
+                args = shlex.split(probe_command(command), comments=True)
+            except ValueError:
+                return
+            for arg in args[1:]:
+                if re.fullmatch(r"/tmp/[\w./-]+", arg):
+                    self.stale.discard(arg)
+                    if code:
+                        self.failed.add(arg)
+                    else:
+                        self.failed.discard(arg)
+        elif code == 0 and self.failed:
+            # Only direct stdout redirection to a known fixture, not text in a report.
+            match = re.search(r"(?:^|\s)>{1,2}\s*(['\"]?)(/tmp/[\w./-]+)\1\s*$", command)
+            if match and match[2] in self.failed:
+                self.stale.add(match[2])
+
+    def check(self):
+        if self.stale:
+            raise ValueError("失败样例已改写，请对修改后的输入重新直接调用参考程序并使用新 OBS 编号：" +
+                             "、".join(sorted(self.stale)))
+
+
 class ProbeChecks:
     """Early feedback only. issue_from_result independently audits the saved trajectory."""
 
@@ -220,8 +269,10 @@ class ProbeChecks:
         if not hasattr(self, "_probes"):
             self._probes = {}
             self._refused = set()
+            self._fixtures = FixtureChecks()
         if command.strip() == "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT":
             try:
+                self._fixtures.check()
                 draft = read_workspace_report(self).decode("utf-8").strip()
                 validate_report(draft, self._probes, self._refused)
             except (ValueError, subprocess.SubprocessError) as exc:
@@ -239,6 +290,8 @@ class ProbeChecks:
                 "Use a fresh number for a different probe and cite only its new number. "
                 "Do not change earlier references.")}
         result = super().execute(action, *args, **kwargs)
+        if not result.get("exception_info"):
+            self._fixtures.record(command, result.get("returncode"), result.get("output", ""))
         if (label and not result.get("exception_info") and REPORT not in command and
                 confirmed_reference_result(command, result.get("returncode"), result.get("output", ""), "executable")):
             self._probes[label[1]] = probe_command(command)
@@ -296,6 +349,10 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
                 refused.add(probe_command(re.split(r"[ \t]+# OBS-\d+[ \t]*$", action["command"])[0]))
             if not message["extra"].get("exception_info"):
                 observations.append((action["command"], message["extra"]["returncode"], message.get("content", "")))
+    fixtures = FixtureChecks()
+    for observation in observations:
+        fixtures.record(*observation, executable)
+    fixtures.check()
     direct = [(command, code, output) for command, code, output in observations
               if confirmed_reference_result(command, code, output, executable) and REPORT not in command]
     if not direct:
@@ -330,6 +387,14 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
                and re.search(r"(?<![\w./-])" + re.escape(opt) + r"(?![\w-])", report, re.ASCII)]
     focus = ("原请求提及的选项：" + "、".join(f"`{opt}`" for opt in options) +
              "。其他模式及其组合仅作背景，不扩展交付范围。") if options else ""
+    if focus and not skip_handoff:
+        # Keep the evidence intact. Scope applies to the observed behavior, not
+        # every flag needed to construct a probe or display its output.
+        heading = list(re.finditer(r"^##[ \t]+[^\r\n]+", report, re.M))[-1]
+        report = (report[:heading.end()] + "\n\n**本轮交付范围**：" + focus +
+                  "以下是候选线索，不是逐条交付清单。辅助选项可作为测试条件；"
+                  "仅描述辅助选项自身行为的条目不属于本轮目标。若证据与目标直接冲突，仍须澄清。\n\n" +
+                  report[heading.end():].lstrip())
     handoff = "" if result_only else "本单仅交付实测报告，不提交 PR。\n\n" if skip_handoff else (
         "下一步（需人工授权）：请对照仓库已有规格，仅把本次直接实测且证据充分的行为整理为候选规格并提交评审 PR。"
         + focus + "以样例条件为限，错误文本只作示例，不要求逐字一致。仅文档声明、未实测范围与非阻塞疑问列为开放问题，不作为首版条款。"
@@ -558,9 +623,7 @@ def run(instance, output, model):
             raise ValueError("无法确定本次运行的唯一参考程序容器")
         image_id = next(iter(identities.values()))
     finally:
-        containers = labeled_containers(label, env)
-        if containers:
-            subprocess.run(["docker", "stop", *containers], env=env, check=True, timeout=60)
+        stop_probes(label, env)
         if disposable:
             release_reference(reference, pinned_image)
     return prepare_issue(instance, output, reference, image_id, __version__)

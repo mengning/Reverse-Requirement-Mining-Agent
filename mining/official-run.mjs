@@ -50,7 +50,24 @@ export async function runOfficialPipeline(instance,output,repository,{
     if(!manifest) {
       if(recoverIncomplete) await preserveIncompleteAttempt(output);
       signal?.throwIfAborted();
-      await run(instance,output,{...env,MINING_OFFICIAL_RESULT_ONLY:resultOnly ? '1' : '0'},{signal});
+      try {
+        await run(instance,output,{...env,MINING_OFFICIAL_RESULT_ONLY:resultOnly ? '1' : '0'},{signal});
+      } catch (error) {
+        signal?.throwIfAborted();
+        // Only classify the current attempt, before any publication request.
+        if (recoverIncomplete) {
+          const trace = await readFile(path.join(output,instance,instance+'.traj.json'),'utf8')
+            .then(JSON.parse).catch(() => null);
+          if (trace?.instance_id === instance && trace.info?.exit_status === 'RepeatedFormatError') {
+            return {failure: 'invalid_probe_format'};
+          }
+          if (trace?.instance_id === instance && trace.info?.exit_status === 'RuntimeError' &&
+              JSON.stringify(trace.info).includes('Global cost/call limit exceeded')) {
+            return {failure: 'probe_limit'};
+          }
+        }
+        throw error;
+      }
       signal?.throwIfAborted();
       const issue=JSON.parse(await readFile(path.join(output,'issue.json'),'utf8'));
       manifest={instance,repository,url:config.url,issue_sha256:hash(issue),...(resultOnly ? {result_only:true} : {}),
