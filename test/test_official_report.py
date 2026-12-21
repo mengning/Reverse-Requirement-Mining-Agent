@@ -59,6 +59,49 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(Env().execute(submit)["returncode"], 1)
             self.assertEqual(commands, [probe, submit["command"]])
 
+    def test_rejected_collision_is_not_evidence_for_the_second_command(self):
+        class Runner:
+            def execute(self, action):
+                return {"returncode": 0, "output": "ok"}
+
+        class Env(mining.ProbeChecks, Runner):
+            pass
+
+        env = Env()
+        submit = {"command": "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"}
+        env.execute({"command": "./executable a # OBS-7"})
+        self.assertEqual(env.execute({"command": "cd /workspace && ./executable b # OBS-7"})["returncode"], -1)
+        draft = report().replace("本例给出一行路径", "`./executable b`")
+        with patch.object(mining, "read_workspace_report", return_value=draft.encode()):
+            self.assertEqual(env.execute(submit)["returncode"], 1)
+        env.execute({"command": "./executable b # OBS-9"})
+        with patch.object(mining, "read_workspace_report", return_value=draft.encode()):
+            self.assertEqual(env.execute(submit)["returncode"], 1)
+        with patch.object(mining, "read_workspace_report", return_value=draft.replace("OBS-7", "OBS-9").encode()):
+            self.assertEqual(env.execute(submit)["returncode"], 0)
+
+    def test_exact_inline_probe_only_and_preserve_documentation_note(self):
+        note = "公开说明见 `README.md`；帮助输出来自 OBS-7。"
+        draft = report().replace(TABLE, note + "\n\n" + TABLE).replace("[实测 OBS-7]", "`./executable file # OBS-7`")
+        body = self.issue(draft, commands=("cd /workspace && ./executable file # OBS-7",))
+        self.assertEqual(body.count(note), 1)
+        self.assertLess(body.index(note), body.index("## 2."))
+        self.assertIn("`./executable file # OBS-7` [实测 OBS-7]",body)
+        for bad in [draft.replace("file", "other"), draft.replace("file", "file | cat"),
+                    draft.replace("已实测", "未知"), draft.replace(note, "前言"),
+                    draft.replace(note, note + " | 漏列"), draft.replace(note, "公开说明见 OBS-999。")]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.issue(bad)
+        for code in [-1, False, 256, 127]:
+            self.assertFalse(mining.confirmed_reference_result("./executable", code, "", "executable"))
+
+    def test_handoff_carries_only_requested_options_present_in_report(self):
+        with patch.dict(mining.os.environ, MINING_REQUESTED_OPTIONS="-u --private-not-in-report abc"):
+            body = self.issue()
+            self.assertIn("原请求提及的选项：`-u`。", body)
+            self.assertNotIn("--private", body)
+            self.assertNotIn("原请求提及的选项", self.issue(result_only=True))
+
     def test_only_report_leaves_workspace(self):
         env = SimpleNamespace(container_id="a"*64, config=SimpleNamespace(executable="docker"))
         with tempfile.TemporaryDirectory() as tmp, patch.object(mining.subprocess, "run") as run:

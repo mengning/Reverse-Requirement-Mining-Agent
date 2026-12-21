@@ -28,7 +28,11 @@ SECTIONS = ("程序定位与核心价值", "核心功能全景与覆盖矩阵", 
             "关键边界、限制与未验证范围", "供下游 Spec 编写的结构化线索")
 
 
-def validate_report(report, observed_ids):
+def probe_command(command):
+    return re.sub(r"^[ \t]*cd[ \t]+/workspace[ \t]+&&[ \t]+", "", command).strip()
+
+
+def validate_report(report, probes, refused=()):
     """Reject incomplete reader-facing drafts before creating a handoff."""
     if re.search(r"^\s*(?:`{3,}|~{3,})|</?(?:summary|details)\b|<!--", report, re.M | re.I):
         raise ValueError("正文不要包含原始日志块或隐藏内容；运行器会生成证据附录")
@@ -43,6 +47,27 @@ def validate_report(report, observed_ids):
              for i, h in enumerate(headings)]
     if not all(parts):
         raise ValueError("需求报告含空栏目")
+    for command in refused:
+        valid_ids = {n for n, probe in probes.items() if probe.rsplit(" # OBS-", 1)[0] == command}
+        for paragraph in report.split("\n\n"):
+            if f"`{command}`" in paragraph and not valid_ids.intersection(re.findall(r"\[实测 OBS-(\d+)\]", paragraph)):
+                raise ValueError("报告引用了未执行的重复编号命令；请用独立编号实测后再引用")
+    # Keep a separate documentation note, but never skip a malformed table row.
+    note = re.fullmatch(r"([^|\r\n]{1,600})\r?\n[ \t]*\r?\n(\|[ \t]*功能模块[ \t]*\|[\s\S]+)", parts[1])
+    if note and re.match(r"(?:公开说明|文档来源|文档依据|资料来源)", note[1]):
+        parts[0] += "\n\n" + note[1]
+        parts[1] = note[2]
+
+    # Only exact inline copies of audited commands can supply a missing citation.
+    def cite(match):
+        command, number = match.groups()
+        if probes.get(number) != probe_command(command):
+            raise ValueError(f"实测命令与 OBS-{number} 的实际调用不一致")
+        return match[0] + f" [实测 OBS-{number}]"
+
+    cited = re.sub(r"(?<!`)`([^`\r\n]+[ \t]+# OBS-(\d+))`(?!`)", cite, parts[2])
+    if not re.search(r"\[实测 OBS-\d+\]", parts[2]):
+        parts[2] = cited
     # Markdown tables require a literal pipe to be escaped even inside a code span.
     matrix = re.sub(r"(`+)([^`\r\n]+)\1", lambda m: re.sub(r"(?<!\\)\|", r"\\|", m[0]), parts[1])
     rows = [re.split(r"(?<!\\)\|", line.strip().strip("|")) for line in matrix.splitlines() if line.strip()]
@@ -54,10 +79,16 @@ def validate_report(report, observed_ids):
                    for row in rows[2:])):
         raise ValueError("核心功能全景须包含四列覆盖表，每项标明已实测、仅文档声明或未探索")
     refs = re.findall(r"\bOBS-(\d+)\b", report)
-    if (not re.search(r"\[实测 OBS-\d+\b", parts[2])
-            or any(n not in observed_ids for n in refs)):
+    if (not re.search(r"\[实测 OBS-\d+\]", parts[2])
+            or any(n not in probes for n in refs)):
         raise ValueError("核心行为须引用本次轨迹中存在的直接调用 [实测 OBS-n]")
-    return report[:headings[1].end()] + report[headings[1].end():headings[2].start()].replace(parts[1], matrix, 1) + report[headings[2].start():]
+    parts[1] = matrix
+    # Preserve the original layout outside the normalized fragments.
+    for i in (2, 1, 0):
+        start, end = headings[i].end(), headings[i+1].start()
+        section = report[start:end]
+        report = report[:start] + section.replace(section.strip(), parts[i], 1) + report[end:]
+    return report
 
 
 def public_source_origin(key, value):
@@ -109,7 +140,7 @@ def invalid_probe(command):
 
 
 def confirmed_reference_result(command, code, output, executable):
-    if not isinstance(code, int) or code in (126, 127):
+    if type(code) is not int or not 0 <= code <= 255 or code in (126, 127):
         return False
     if direct_reference_command(command, executable):
         return True
@@ -186,28 +217,31 @@ class ProbeChecks:
                 "Not executed. Invalid OBS probe; do not cite it. Prepare the fixture "
                 "in a separate unnumbered tool call, then run only ./executable "
                 "with its arguments and the OBS comment. No chaining or pipes.")}
-        if not hasattr(self, "_probe_ids"):
-            self._probe_ids = set()
+        if not hasattr(self, "_probes"):
+            self._probes = {}
+            self._refused = set()
         if command.strip() == "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT":
             try:
                 draft = read_workspace_report(self).decode("utf-8").strip()
-                validate_report(draft, self._probe_ids)
+                validate_report(draft, self._probes, self._refused)
             except (ValueError, subprocess.SubprocessError) as exc:
                 reason = str(exc) if isinstance(exc, ValueError) else "无法读取报告"
-                labels = ", ".join("OBS-" + n for n in sorted(self._probe_ids))
+                labels = ", ".join("OBS-" + n for n in sorted(self._probes, key=int))
                 return {"returncode": 1, "output": (
                     f"未提交：{reason}。第二节只放四列表格，说明移到其他节。第三节每项用 [实测 OBS-编号] "
                     f"标记相应的真实调用，禁止编造。可用编号：{labels or '无'}。修正报告后再提交。"),
                     "exception_info": ""}
         label = re.search(r"[ \t]+# OBS-([1-9][0-9]{0,3})[ \t]*$", command)
-        if label and label[1] in self._probe_ids:
+        if label and label[1] in self._probes:
+            self._refused.add(probe_command(command[:label.start()]))
             return {"returncode": -1, "output": "", "exception_info": (
                 f"Not executed: OBS-{label[1]} already belongs to a recorded probe. "
-                "Use a fresh number for a different probe. Do not change earlier references.")}
+                "Use a fresh number for a different probe and cite only its new number. "
+                "Do not change earlier references.")}
         result = super().execute(action, *args, **kwargs)
         if (label and not result.get("exception_info") and REPORT not in command and
                 confirmed_reference_result(command, result.get("returncode"), result.get("output", ""), "executable")):
-            self._probe_ids.add(label[1])
+            self._probes[label[1]] = probe_command(command)
         return result
 
 
@@ -246,6 +280,7 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
     if info.get("submission_copy_error"):
         raise ValueError("需求报告导出失败，不能生成工单")
     observations = []
+    refused = set()
     pending = []
     for message in trajectory.get("messages", []):
         if message.get("role") == "assistant":
@@ -257,6 +292,8 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
             if index is None:
                 continue
             action = pending.pop(index)
+            if re.match(r"Not executed: OBS-\d+ already belongs", message["extra"].get("exception_info") or ""):
+                refused.add(probe_command(re.split(r"[ \t]+# OBS-\d+[ \t]*$", action["command"])[0]))
             if not message["extra"].get("exception_info"):
                 observations.append((action["command"], message["extra"]["returncode"], message.get("content", "")))
     direct = [(command, code, output) for command, code, output in observations
@@ -276,7 +313,7 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
         marker = re.search(r"[ \t]+# OBS-([1-9][0-9]{0,3})[ \t]*$", command)
         n = marker[1] if marker else None
         # Retried help probes can differ only by the runner's working directory prefix.
-        probe = (re.sub(r"^[ \t]*cd[ \t]+/workspace[ \t]+&&[ \t]+", "", command), code, output)
+        probe = (probe_command(command), code, output)
         if n in seen and seen[n] == probe and re.fullmatch(r"\./executable --help # OBS-\d+", probe[0]):
             continue
         if n in seen:
@@ -286,11 +323,16 @@ def issue_from_result(instance, directory, *, executable="executable", source_la
         unique.append((command, code, output))
         labels.append("OBS-" + n if n else "直接调用（未编号）")
     direct = unique
-    report = validate_report(report, seen)
+    report = validate_report(report, {n: probe[0] for n, probe in seen.items()}, refused)
     skip_handoff = result_only or os.environ.get("MINING_SKIP_SPEC_HANDOFF") == "1"
+    options = [opt for opt in os.environ.get("MINING_REQUESTED_OPTIONS", "").split()[:12]
+               if re.fullmatch(r"-[A-Za-z]|--[A-Za-z][A-Za-z0-9-]{0,31}", opt)
+               and re.search(r"(?<![\w./-])" + re.escape(opt) + r"(?![\w-])", report, re.ASCII)]
+    focus = ("原请求提及的选项：" + "、".join(f"`{opt}`" for opt in options) +
+             "。其他模式及其组合仅作背景，不扩展交付范围。") if options else ""
     handoff = "" if result_only else "本单仅交付实测报告，不提交 PR。\n\n" if skip_handoff else (
         "下一步（需人工授权）：请对照仓库已有规格，仅把本次直接实测且证据充分的行为整理为候选规格并提交评审 PR。"
-        "以样例条件为限，错误文本只作示例，不要求逐字一致。仅文档声明、未实测范围与非阻塞疑问列为开放问题，不作为首版条款。"
+        + focus + "以样例条件为限，错误文本只作示例，不要求逐字一致。仅文档声明、未实测范围与非阻塞疑问列为开放问题，不作为首版条款。"
         "只纳入本次请求范围内的行为。其他选项的文档与观察差异单列为开放问题，不据此扩大范围。"
         "若直接影响本次核心行为的实测证据冲突或不足，请先澄清。\n\n"
     )

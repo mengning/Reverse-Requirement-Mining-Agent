@@ -352,6 +352,9 @@ test('a pre-publication failure preserves diagnostics and permits one successful
   const receipt = await attempt();
   assert.equal(receipt.number, 7);
   assert.deepEqual(await attempt(), receipt);
+  options.env.MINING_REQUESTED_OPTIONS = '-m';
+  await assert.rejects(attempt(), /规格交接范围已变化/);
+  delete options.env.MINING_REQUESTED_OPTIONS;
   options.env.MINING_SKIP_SPEC_HANDOFF = '1';
   await assert.rejects(attempt(), /规格交接范围已变化/);
   const archives = (await readdir(state)).filter(name => name.startsWith('19.incomplete-'));
@@ -628,6 +631,17 @@ test('Planner mining delegation can resolve a program named only in the source i
   task.instruction = '用官方 sd 样例测试。';
   assert.equal((await handle(args, opts)).status, 'input_required');
   assert.equal(runs, 1);
+});
+
+test('only the human supplies option names for the next deliverable', async () => {
+  const handle = createHandler({catalog:['tomnomnom__gron.88a6234'], pipeline: async (_, __, ___, options) => {
+    assert.equal(options.env.MINING_REQUESTED_OPTIONS, '-m');
+    return {number: 3, issue_url: origin + '/' + repository + '/issues/3'};
+  }});
+  const body = {source:'chatbot_tool', agent_card_id:5, chat_run_id:'x', chat_session_id:'z',
+    instruction:'实测官方 gron 的 -m 和 -c 并建需求工单。',
+    user_input:'测一下官方 gron 的 -m 单色对象转换，建需求工单，接下来编写规格提 PR。'};
+  await handle({...event,body}, {...env,MINING_AGENT_STATE_DIR:os.tmpdir()});
 });
 
 test('forwards scoped user instruction into childEnv.MINING_SCOPE and bounds length', async () => {

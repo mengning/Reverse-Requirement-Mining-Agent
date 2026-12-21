@@ -238,6 +238,9 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
     const noReview = /[只仅]建单|(?:不需要|不要|不用|无需|禁止|不允许|别|不|不得|暂缓|暂不|勿)(?:再|自动|直接)?\s*(?:(?:写|编写|整理|生成|补充|交付)(?:候选)?规格|(?:提出|提交|提|创建|发起|发布|生成|开|发|写)\s*(?:候选)?(?:规格)?(?:评审)?\s*PR\b)|do not (?:create|open) (?:a )?PR\b/iu;
     const skipHandoff = !wantsReview.test(human) || noReview.test(human);
     if (skipHandoff) childEnv.MINING_SKIP_SPEC_HANDOFF = '1';
+    // Carry option names, not private chat text, into the public handoff.
+    const options = [...new Set(human.match(/(?<![A-Za-z0-9_./-])(?:-[A-Za-z]|--[A-Za-z][A-Za-z0-9-]{0,31})(?![A-Za-z0-9_-])/gu) ?? [])];
+    if (!skipHandoff && !resultOnly && options.length) childEnv.MINING_REQUESTED_OPTIONS = options.slice(0, 12).join(' ');
     const sourceIssue = issueDelegation ? Number(sourceNumber) : undefined;
     const receipt = await pipeline(instance, state, repository, {signal, sourceIssue, resultOnly, recoverIncomplete: true, env: {
       ...childEnv, DEVSTAR_URL: platform.origin, GITHUB_SERVER_URL: platform.origin, DEVSTAR_TOKEN: credential,
