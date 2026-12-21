@@ -54,7 +54,10 @@ function lookupInstruction(instruction, supplemental, known, aliases, name) {
     const [instance] = ids;
     return ids.size === 1 && known.has(instance) && (!name || aliases.get(name.toLowerCase())?.includes(instance)) ? {instance} : {};
   }
-  const context = [instruction, ...supplemental].filter(Boolean).join('\n');
+  // In mixed-language prose "ProgramBench catalog 中的" qualifies a name;
+  // it is not another candidate. Keep real alternatives ambiguous.
+  const context = [instruction, ...supplemental].filter(Boolean).join('\n')
+    .replace(/\b(ProgramBench[ \t]+(?:官方[ \t]*)?)catalog(?:ue)?[ \t]*(?=中|里)/gi, '$1目录');
   const mentions = [...context.matchAll(benchmarkName), ...context.matchAll(officialSampleName)];
   if (mentions.some(m => alternativeName.test(context.slice(m.index + m[0].length).replace(/^[ \t]*(?:样例|示例|实例)/u, '')))) return {};
   const names = new Set(mentions.map(m => m[1].toLowerCase().replace(/\.$/, '')));

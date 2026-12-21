@@ -321,6 +321,8 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
     '用官方 gron 实测一下嵌套 JSON 转换，结果建成需求工单。',
     '帮我实测官方 gron 的 -m 单色转换。',
     '目标程序：官方 gron（JSON 展开工具，ProgramBench 官方参考程序）。',
+    '目标程序：官方 gron（ProgramBench catalog 中的官方参考程序）。',
+    '实测 ProgramBench catalogue 里的 gron 样例。',
     '用官方 gron 样例测一下单色 JSON 转换，把结果建成中文需求工单。',
     '用官方 `gron` 示例实测。',
     '测一下 gron，把结果建成中文需求工单。',
@@ -332,6 +334,9 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
     '请用 ProgramBench 官方目录中的 gron 或 sd。',
     '用 ProgramBench 官方目录中的 unknown，参考 gron。',
     '用 ProgramBench 官方目录中的 gron 和 ProgramBench 的 sd。',
+    '用官方 gron 或 sd，均为 ProgramBench catalog 中的官方参考程序。',
+    '用官方 gron 和 ProgramBench catalog 中的 sd 实测。',
+    '实测 ProgramBench catalog 中的官方参考程序。',
     '用官方 gron 样例或 sd 样例。',
     '用官方 gron 或 sd 的默认参数。',
     '实测 ProgramBench 官方参考程序 gron 或 sd。',
@@ -341,7 +346,7 @@ test('ChatBot can use a unique program name after a catalog qualifier', async ()
   ]) {
     assert.equal((await handle({...event, body: {...body, instruction}}, options)).status, 'input_required');
   }
-  assert.equal(calls, 11);
+  assert.equal(calls, 13);
 });
 
 test('a pre-publication failure preserves diagnostics and permits one successful replay', async t => {
