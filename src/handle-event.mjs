@@ -256,8 +256,11 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
         issue.pathname !== `/${repository}/issues/${receipt.number}`) {
       throw new Error('Publication did not return an issue in the bound repository');
     }
-    let summary = `需求挖掘完成：[查看需求工单 #${receipt.number}](${issue.href})。`;
-    if (!skipHandoff) summary += '规格编写请在新工单继续。';
+    // The chat card renders the verified issue_url separately as a link.
+    let summary = chat
+      ? `实测完成，已创建需求工单 #${receipt.number}。`
+      : `需求挖掘完成：[查看需求工单 #${receipt.number}](${issue.href})。`;
+    if (!skipHandoff) summary += '请在新工单中确认规格编写授权。';
     if (sourceIssue && source?.state !== 'closed' && authorizesSourceClosure(source) && postResult) {
       // The shared Runtime writes/reuses the one native receipt before we close.
       const linked = await postResult(event, summary, env);

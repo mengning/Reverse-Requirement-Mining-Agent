@@ -556,9 +556,14 @@ test('issue and ChatBot use the same publication path; only the opted-in task is
     command: '/mine', issue: {number: 4}, instruction: '探测 ProgramBench 的 sd。'};
   const chat = {source: 'chatbot_tool', agent_capability_id: 'requirements-mining',
     command: '/mine', chat_run_id: 'chat-run-1', issue: {number: 4}, instruction: '探测 ProgramBench 的 sd。'};
-  assert.equal((await handle({...event, body: issue}, opts)).result.issue_number, 7);
+  const issueReceipt = await handle({...event, body: issue}, opts);
+  assert.equal(issueReceipt.result.issue_number, 7);
+  assert.match(issueReceipt.summary, /\[查看需求工单 #7\]\(.*\/issues\/7\)/);
   assert.deepEqual(trace.splice(0), ['GET', 'publish', 'link', 'GET', 'PATCH']);
-  assert.equal((await handle({...event, event_id: 20, body: chat}, opts)).result.issue_number, 8);
+  const chatReceipt = await handle({...event, event_id: 20, body: chat}, opts);
+  assert.deepEqual(chatReceipt.result, {issue_number: 8, issue_url: origin + '/' + repository + '/issues/8'});
+  assert.match(chatReceipt.summary, /已创建需求工单 #8/);
+  assert.doesNotMatch(chatReceipt.summary, /https?:|\]\(|规格编写/);
   assert.deepEqual(trace.splice(0), ['publish'], 'ChatBot does not change the Issue it was opened from');
   issueBody = '普通需求讨论，不是独立挖掘任务。';
   assert.equal((await handle({...event, event_id: 21, body: issue}, opts)).result.issue_number, 7);
