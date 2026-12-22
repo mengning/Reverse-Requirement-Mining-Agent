@@ -15,23 +15,38 @@ agent:
     typical workflows, distinguishing built-in behavior from other tools in
     examples. Running --help is not a test of the features described there.
     B. Use that inventory to choose representative direct black-box probes of
-    the main modes plus a boundary. If the human limits the scope, keep the
+    the requested behavior plus a relevant boundary. If the human limits the scope, keep the
     full inventory but probe only within scope. Prepare small input files
     separately in /tmp; run each probe as its own tool call, exactly like
     ./executable --help # OBS-1
     or ./executable /tmp/input.txt # OBS-2
-    Give each direct invocation a unique numbered trailing shell comment. Never
+    Only commands starting with ./executable may receive an OBS number.
+    Never number or cite helpers (cat, printf, md5sum, file setup or file checks)
+    as direct observations. For file transformations prefer a documented preview
+    mode with the result in the program output. If the command only exits with
+    empty output, do not infer final file contents from that observation.
+    Give each direct invocation a unique numbered trailing shell comment.
+    A nonzero exit is still an observation: record it, do not repeat the same
+    probe. Correct the input in a separate step if needed and use a new number.
+    Start writing the report by turn 11. Do not submit before writing it. Never
     use a pipe (`|`), redirect (`>`), `&&`, `;`, `cd`, or exit-code echo in any
     `# OBS-n` probe command (piped commands are rejected by the evidence checker).
     To test composed or multi-step workflows (such as `--ungron` or `--values`),
     first write the input text to a `/tmp/*.txt` file in a separate non-OBS
     preparation command, then run a single direct command like
     `./executable --ungron /tmp/flat.txt # OBS-5`.
+    Start with the smallest valid input that exhibits the requested behavior.
+    If an intended success case fails to parse, check the fixture syntax,
+    simplify it and run the corrected file with a new OBS number before writing
+    the report. Rewriting a file alone does not establish the new result.
     For a composed workflow, prepare inputs from the preceding observed result,
     name any manual selection as such, and distinguish the
     external step from the reference program and test its relevant stages.
     Never use the evaluation suite or infer a universal rule from one case.
-    Write /workspace/requirements-mining.md in Chinese. Use exactly these five
+    Reserve three calls for the report. Write /workspace/requirements-mining.md
+    in Chinese in two short bash calls: overwrite with sections 1-2, then append
+    sections 3-5. Aim for 1500 Chinese characters total, not a full transcript.
+    Use exactly these five
     level-two headings in order, with NO preamble, NO raw command logs, NO HTML
     tags (`<details>`/`<summary>`), and NEVER any triple-backtick (` ``` `) or
     `~~~` fenced code blocks anywhere in the file (use inline single backticks
@@ -45,6 +60,10 @@ agent:
     documentation-only edge case to a measured behavior. The same option may
     need two rows. Avoid unmeasured speed, ordering, line count or stream claims.
     Observations merge stdout and stderr: call it "合并输出", not stderr or stdout.
+    Throughout the report describe file effects as observable before/after states,
+    not as instructions to a reader. Name the program input and the observation:
+    "样例输入文件内容保持原样" or "输入文件内容是否变化尚未验证", not
+    "不修改文件". Keep commands and quoted evidence verbatim.
     Include integrations/workflows described in the docs, not just the flags you tested.
     ## 3. 核心行为详解与代表性样例
     Group by capability; use small input -> result examples, not a transcript.
@@ -55,9 +74,20 @@ agent:
     ## 4. 关键边界、限制与未验证范围
     Separate observed failures from documented limits and remaining unknowns.
     ## 5. 供下游 Spec 编写的结构化线索
+    Start with the user's requested program behavior and the direct observations
+    that answer it. Put unrelated modes and their discrepancies under section 4,
+    not in the proposed acceptance criteria. Do not name or dispatch an agent.
+    An option used only to prepare input or display the result is a test
+    condition, not an independent requirement. Do not turn the behavior of
+    that helper option into a separate goal unless the user requested it.
+    Describe program behavior only. Do not add editorial notes about your
+    own publishing permissions, closing issues, or whether to submit a PR.
+    The host adds the user's delivery restrictions and handoff separately.
     Before submission, compare each matrix row with the boundaries section and
     its actual return, remove overclaims, and keep examples concise. Do not
     claim actual execution of an external pipeline unless directly observed.
+    Section 2 must contain ONLY the four-column table. In section 3 attach a literal
+    [实测 OBS-2] style citation to each example, using its actual recorded number.
     List scoped candidate requirements and evidence references, and what still
     needs confirmation. Do not implement the program. Submit with
     `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` as a separate command.
@@ -85,16 +115,24 @@ environment:
     - no-new-privileges
 model:
   model_kwargs:
-    max_tokens: 8192
+    max_tokens: 12288
   observation_template: |
     {% if output.exception_info %}<exception>{{ output.exception_info }}</exception>{% endif %}
     <returncode>{{ output.returncode }}</returncode>
     <output>{{ output.output[:10000] }}</output>
-    {% if n_model_calls is defined and n_model_calls >= 11 %}
+    {% if output.required_recheck is defined and output.required_recheck %}
+    <IMPORTANT>
+    A failed input has since been rewritten: {{ output.required_recheck | join(', ') }}.
+    Recheck that input now with a direct ./executable invocation and a fresh
+    OBS number. Do not start new exploration or submit the old failure as evidence
+    for the changed input. Then finish the report within the original call limit.
+    </IMPORTANT>
+    {% elif n_model_calls is defined and n_model_calls >= 9 %}
     <IMPORTANT>
     Exploration budget is exhausted. Do not run any more probes. Use the
-    observations already collected to write /workspace/requirements-mining.md
-    now, marking unexplored behavior as unknown. Then submit with a separate
+    observations already collected to finish /workspace/requirements-mining.md.
+    If you wrote sections 1-2 already, append only 3-5. Mark unexplored behavior
+    as unknown. Once all five sections are present, submit with a separate
     `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT` call. A short partial report
     is preferable to failing without a report.
     </IMPORTANT>

@@ -7,11 +7,13 @@ import {readFixedProbes} from './fixed-probes.mjs';
 const instancePattern = /^[A-Za-z0-9._-]+__[A-Za-z0-9._-]+\.[0-9a-f]{7,40}$/;
 const instructionInstance = /(?<![A-Za-z0-9._-])[A-Za-z0-9._-]+__[A-Za-z0-9._-]+\.[0-9a-f]{7,40}(?![A-Za-z0-9_-]|\.[A-Za-z0-9])/g;
 const programName = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const officialSampleName = /官方[ \t]*`?([A-Za-z0-9][A-Za-z0-9._-]*)`?[ \t]*(?=样例|示例|实例)/gi;
-const benchmarkName = /\bProgramBench[ \t]*(?:的[ \t]*)?(?:(?:官方[ \t]*)?(?:任务目录|目录|样例|实例|程序|任务)(?:中|里)?(?:的)?[ \t]*|官方[ \t]+|(?:official[ \t]+)?(?:sample|instance|program)[ \t]+)?`?([A-Za-z0-9][A-Za-z0-9._-]*)`?/gi;
+const officialSampleName = /官方[ \t]*`?([A-Za-z0-9][A-Za-z0-9._-]*)`?[ \t]*(?=样例|示例|实例|实测|的|[（(]|-(?=[A-Za-z-])|或|和|与|、)/gi;
+const benchmarkName = /\bProgramBench[ \t]*(?:的[ \t]*)?(?:(?:官方[ \t]*)?(?:任务目录|目录|样例|实例|参考程序|程序|任务)(?:中|里)?(?:的)?[ \t]*|官方[ \t]+|(?:official[ \t]+)?(?:sample|instance|program)[ \t]+)?`?([A-Za-z0-9][A-Za-z0-9._-]*)`?/gi;
 const alternativeName = /^[ \t]*(?:或(?:者)?|与|和|、|\/|\b(?:or|and)\b)[ \t]*`?[A-Za-z0-9]/i;
 const repoPattern = /^[\w.-]+\/[\w.-]+$/;
-const resultOnlyPattern = /(?:不(?:要|用|必|需)?|禁止|不得|别)(?:再|为此)?\s*(?:(?:创建|新建|生成|另建|发布)\s*(?:新(?:的)?\s*)?(?:工单|issue)|建单)|(?:只|仅)(?:要|需|需返回|返回|给出|产出)\s*(?:本次|挖掘|需求挖掘)?\s*结果|\b(?:do not|don't|never)\s+(?:create|open|publish)\s+(?:an?\s+|new\s+)*issues?\b|\b(?:report|results?)\s+only\b/iu;
+const resultOnlyPattern = /(?:不(?:要|用|必|需要?|可以|准|允许)?|禁止|无需|不得|勿|(?<![分特])别)(?:再|为此|直接|自动|替我|帮我|把结果)?\s*(?:(?:创建|新建|生成|另建|发布|整理|建)(?:为|成|到|至)?\s*(?:一张|一个|一份|个)?\s*(?:新(?:的)?\s*)?(?:中文)?(?:需求)?(?:工单|issue)|建单)|(?:只|仅)(?:要|需|需返回|返回|给出|产出|回复|展示|输出|给我)\s*(?:本次|挖掘|需求挖掘|实测)?\s*(?:结果|报告)|\b(?:do not|don't|never)\s+(?:create|open|publish)\s+(?:an?\s+|new\s+)*(?:issues?|tickets?)\b|\b(?:report|results?)\s+only\b/iu;
+// “只做探测与建单” limits the scope to two actions, not the first action alone.
+const deferredPublication = /(?:先|本轮|这次)(?:只|仅)(?:做|进行)?(?:实测|探测|挖掘|测试|采集|验证)(?!\s*(?:与|和|并且?|及|、)\s*(?:建单|(?:新建|创建|发布)(?:新的?)?(?:中文)?(?:需求)?工单))|(?:结果就绪后|确认后|下一阶段|另行授权后)再?[^。！？]{0,16}(?:建单|发布[^。！？]{0,8}工单|创建[^。！？]{0,8}工单)/u;
 const positiveInt = (value) => /^[1-9]\d*$/.test(String(value ?? '')) && Number.isSafeInteger(Number(value));
 const validRepository = (name) => typeof name === 'string' && name === name.trim() &&
   repoPattern.test(name) && name.split('/').every(part => part !== '.' && part !== '..');
@@ -39,9 +41,9 @@ function authorizesSourceClosure(source) {
   const prose = source.body.replace(/^[ \t]{0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]{0,3}\1[ \t]*\r?$|(?![\s\S]))/gmu, '')
     .replace(/^(?:[ \t]*>| {4}|\t).*$/gmu, '');
   if (/(?:不(?:要|得|必|用|能|可|应|需)?|别|禁止|勿|暂缓|暂不)(?:再|自动|立即|直接)?关(?:闭|单)|保持(?:本单|本工单|本任务单)?开启/u.test(prose)) return false;
-  if (/(?:^|[。；;！!\n])[ \t]*(?:请)?(?:建单|创建新需求工单|发布新需求工单)后[，, \t]*(?:请)?关闭(?:本|原)(?:任务单|工单|单)[。！!]?[ \t]*$/mu.test(prose)) return true;
+  if (/(?:^|[。；;！!\n])[ \t]*(?:请)?(?:建单|创建新需求工单|发布新需求工单|新需求工单(?:创建|发布))后[，, \t]*(?:请)?关闭(?:本|原)(?:任务单|工单|单)(?:[。；;！!][ \t]*(?:再|然后|接着|后续)(?:编写|写|整理)?规格并?(?:提|提交)\s*PR)?[。！!]?[ \t]*$/imu.test(prose)) return true;
   if (/^(?:本单|本工单)(?:仅用于|只用于)需求挖掘[。；;]\s*(?:需求工单|新需求工单)(?:创建|发布|交付)后关闭本(?:工)?单[。！!]?\s*$/mu.test(prose)) return true;
-  return /(?:^|[。；;！!\n])[ \t]*(?:请)?(?:回贴|回帖|回填|贴回|回复)(?:新需求工单|新工单|需求工单)(?:的)?链接(?:之)?后[，, \t]*(?:再)?关闭(?:本|原)(?:任务单|工单|单)[。！!]?(?=[ \t]*(?:\r?$|[。！!]))/mu.test(prose);
+  return /(?:^|[。；;！!\n])[ \t]*(?:请)?(?:回贴|回帖|回填|贴回|回复)(?:(?:新需求工单|新工单|需求工单)的?)?链接(?:之)?后[，, \t]*(?:再)?关闭(?:本|原)(?:任务单|工单|单)(?:[，,]\s*(?:后续|然后|再)(?:(?:交给|由|让)\s*@?[\p{L}\d_.-]+(?:[ \t]+[\w.-]+)?\s*)?(?:写|编写|整理)规格(?:并?(?:提|提交)\s*PR)?)?(?=[ \t]*(?:\r?$|[。！!]))/imu.test(prose);
 }
 
 function lookupInstruction(instruction, supplemental, known, aliases, name) {
@@ -52,7 +54,10 @@ function lookupInstruction(instruction, supplemental, known, aliases, name) {
     const [instance] = ids;
     return ids.size === 1 && known.has(instance) && (!name || aliases.get(name.toLowerCase())?.includes(instance)) ? {instance} : {};
   }
-  const context = [instruction, ...supplemental].filter(Boolean).join('\n');
+  // In mixed-language prose "ProgramBench catalog 中的" qualifies a name;
+  // it is not another candidate. Keep real alternatives ambiguous.
+  const context = [instruction, ...supplemental].filter(Boolean).join('\n')
+    .replace(/\b(ProgramBench[ \t]+(?:官方[ \t]*)?)catalog(?:ue)?[ \t]*(?=中|里)/gi, '$1目录');
   const mentions = [...context.matchAll(benchmarkName), ...context.matchAll(officialSampleName)];
   if (mentions.some(m => alternativeName.test(context.slice(m.index + m[0].length).replace(/^[ \t]*(?:样例|示例|实例)/u, '')))) return {};
   const names = new Set(mentions.map(m => m[1].toLowerCase().replace(/\.$/, '')));
@@ -202,8 +207,32 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
       return needInput(summary + ' 未启动探测或建单。');
     }
     if (!String(credential ?? '').trim()) throw new Error('The delegated event has no service-account credential');
-    const resultOnly = [task?.instruction ?? body.instruction, body.user_input, !task ? body.command : undefined, source?.title, source?.body]
-      .some(value => typeof value === 'string' && resultOnlyPattern.test(value));
+    // A delegated instruction may repeat conditional guidance from the card.
+    // Never strip restrictions from the user's words or infer a publishing grant.
+    const instruction = String(task?.instruction ?? body.instruction ?? '');
+    const issueDelivery = /(?:建成|创建|建|发布到|发布为|发到)(?:一张|一个)?(?:新的?)?(?:中文)?(?:需求)?工单/u;
+    const requestedIssue = chat && issueDelivery.test(body.user_input ?? '');
+    let deliveryInstruction = requestedIssue
+      ? instruction.replace(/(?:只|仅)(?:要|需)(结果|报告)时(?:就|只)?返回\1(?=[。；\n]|$)/gu, '')
+      : instruction;
+    // A restriction on *other* work cannot grant issue creation by itself.
+    // Check the unmodified user input and every separate veto below.
+    if (requestedIssue && issueDelivery.test(instruction)) {
+      deliveryInstruction = deliveryInstruction.replace(/(?:本次|本轮|这次)不建单(?:之外|以外)的其[它他]交付(?=[：:。；\n]|$)/gu, '');
+    }
+    // A planner may limit the work product to findings (not writing a PR)
+    // while explicitly authorizing their publication. Never edit a human veto.
+    if (task && (issueDelivery.test(instruction) || /发布(?:为|到)?(?:一份|一张|一个)?(?:新的?)?(?:中文)?(?:需求)?工单/u.test(instruction)) &&
+        [body.user_input, source?.body, source?.title].some(text => issueDelivery.test(text ?? ''))) {
+      // "Once results are ready, publish" orders the steps. A human
+      // confirmation, deferred grant or explicit result-only limit still wins.
+      deliveryInstruction = deliveryInstruction
+        .replace(/(?:只|仅)(?:要|需)(?:实测|挖掘)?(?:结果|报告)(?=(?:时[，,]?\s*不额外产出其[他它]工单|(?:之外|以外)不额外产出(?=[，,。；;\n]|$)))/gu, '')
+        .replace(/结果就绪后(?=(?:按(?:你的?)?默认方式|直接|立即|就)?(?:发布|创建|新建|建单))/gu, '')
+        .replace(/(?:只|仅)(?:要|需)(?:实测|挖掘)结果(?=[，,；;]\s*不(?:编写|撰写|提交|创建|写|提)(?:规格(?:文档)?)?\s*PR\b)/giu, '');
+    }
+    const resultOnly = [deliveryInstruction, body.user_input, !task ? body.command : undefined, source?.title, source?.body]
+      .some(value => typeof value === 'string' && (resultOnlyPattern.test(value) || deferredPublication.test(value)));
     const stateRoot = env.MINING_AGENT_STATE_DIR || path.join(env.AGENT_REPO_PATH || '', '.devstar', 'runtime', 'mining');
     if (!path.isAbsolute(stateRoot)) throw new Error('Mining needs an absolute persistent AGENT_REPO_PATH or MINING_AGENT_STATE_DIR');
     const state = path.join(stateRoot, repoID, String(event.event_id));
@@ -221,11 +250,36 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
       .map(v => String(v ?? '').trim()).find(v => v.length > 0) || '';
     if (userScope) childEnv.MINING_SCOPE = userScope.slice(0, 3000);
     else if (env.MINING_SCOPE) childEnv.MINING_SCOPE = env.MINING_SCOPE;
+    // A delegation is a plan, not evidence of a requested behavior change.
+    // Preserve the original statement separately; never derive grants from it.
+    const original = chat ? body.user_input : source?.body;
+    if (typeof original === 'string' && original.trim() && original.trim() !== userScope) {
+      childEnv.MINING_ORIGINAL_REQUEST = original.trim().slice(0, 3000);
+    }
+    // Only the original requester can ask for the next deliverable. The
+    // mining instruction may independently forbid this agent from publishing it.
+    const human = [body.user_input, source?.title, source?.body, !task && body.command]
+      .filter(value => typeof value === 'string').join('\n');
+    const wantsReview = /(?:写|编写|整理|生成|补充|交付)(?:候选)?规格[^。！？\n]{0,24}(?:提|提交|发起|创建)\s*(?:评审)?\s*PR\b|(?:提|提交|发起|创建)\s*(?:候选)?规格(?:评审)?\s*PR\b/iu;
+    const noReview = /[只仅]建单|(?:不需要|不要|不用|无需|禁止|不允许|别|不|不得|暂缓|暂不|勿)(?:再|自动|直接)?\s*(?:(?:写|编写|整理|生成|补充|交付)(?:候选)?规格|(?:提出|提交|提|创建|发起|发布|生成|开|发|写)\s*(?:候选)?(?:规格)?(?:评审)?\s*PR\b)|do not (?:create|open) (?:a )?PR\b/iu;
+    const skipHandoff = !wantsReview.test(human) || noReview.test(human);
+    if (skipHandoff) childEnv.MINING_SKIP_SPEC_HANDOFF = '1';
+    // Carry option names, not private chat text, into the public handoff.
+    const options = [...new Set(human.match(/(?<![A-Za-z0-9_./-])(?:-[A-Za-z]|--[A-Za-z][A-Za-z0-9-]{0,31})(?![A-Za-z0-9_-])/gu) ?? [])];
+    if (!skipHandoff && !resultOnly && options.length) childEnv.MINING_REQUESTED_OPTIONS = options.slice(0, 12).join(' ');
     const sourceIssue = issueDelegation ? Number(sourceNumber) : undefined;
     const receipt = await pipeline(instance, state, repository, {signal, sourceIssue, resultOnly, recoverIncomplete: true, env: {
       ...childEnv, DEVSTAR_URL: platform.origin, GITHUB_SERVER_URL: platform.origin, DEVSTAR_TOKEN: credential,
       MINING_EXECUTION_LABEL: `devstar-mining-run=${randomUUID().replaceAll('-', '')}`,
     }});
+    if (receipt?.failure === 'probe_limit') {
+      return {status: 'failed', result: {status: 'failed'},
+        summary: '需求挖掘未完成。运行器在提交报告前已达到调用限制，未发布新工单。请缩小本次要验证的功能范围，再发起挖掘。'};
+    }
+    if (receipt?.failure === 'invalid_probe_format') {
+      return {status: 'failed', result: {status: 'failed'},
+        summary: '需求挖掘未完成。模型连续返回了运行器无法识别的操作，未生成可核验的报告，也未发布新工单。请维护者检查模型的工具调用格式，修复后再发起挖掘。'};
+    }
     if (resultOnly) {
       if (!receipt.report?.body?.trim()) throw Error('Exploration did not return a report');
       return {summary: chat ? '需求挖掘完成，未创建工单。' : `需求挖掘完成（未创建工单）：\n\n${receipt.report.body}`,
@@ -236,7 +290,11 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
         issue.pathname !== `/${repository}/issues/${receipt.number}`) {
       throw new Error('Publication did not return an issue in the bound repository');
     }
-    let summary = `需求挖掘完成：[查看需求工单 #${receipt.number}](${issue.href})。规格编写请在新工单继续。`;
+    // The chat card renders the verified issue_url separately as a link.
+    let summary = chat
+      ? `实测完成，已创建需求工单 #${receipt.number}。`
+      : `需求挖掘完成：[查看需求工单 #${receipt.number}](${issue.href})。`;
+    if (!skipHandoff) summary += '请在新工单中确认规格编写授权。';
     if (sourceIssue && source?.state !== 'closed' && authorizesSourceClosure(source) && postResult) {
       // The shared Runtime writes/reuses the one native receipt before we close.
       const linked = await postResult(event, summary, env);

@@ -1,7 +1,7 @@
 {
   "id": "requirements-mining",
   "display_name": "Requirements Mining Agent",
-  "description": "Explore one ProgramBench reference program and return verifiable requirements.",
+  "description": "在隔离环境实测 ProgramBench 官方参考程序，采集命令、输出和退出码，默认将结果发布为新需求工单。用户要求实测并发布时，实测和建单由同一次委托完成，指令中保留明确的建单要求。仅在原任务单明确授权且新单发布并回贴链接成功后关闭原任务单。只要结果时不建单、不关单。如明确要求后续规格 PR，只记录待授权的交付目标，不指定执行者。",
   "launch_kind": "subscription_service",
   "task_contract": "agent-task/v1",
   "execution_mode": "one-shot",
@@ -14,6 +14,6 @@
     "schema_version": "v1",
     "name": "requirements-mining",
     "display_name": "Requirements Mining Agent",
-    "description": "Actually run and test one official ProgramBench reference executable in isolation. 本 Agent 能实测运行官方程序，不只是整理文档。若用户只说测试而未指定对象，先问要测哪个程序，不要声称缺少可执行的 Agent。A catalog ID or unique program name is enough. The source repository need not contain that program. Use default coverage if unspecified. Return real commands, outputs, exit codes, candidate requirements and unverified cases. Create one requirements Issue by default; if only results are requested, return the report without creating an Issue. Do not author specification PRs or promise to execute exact prewritten probes."
+    "description": "在隔离环境实测 ProgramBench 官方参考程序，采集命令、输出和退出码，默认将结果发布为新需求工单。用户要求实测并发布时，实测和建单由同一次委托完成，指令中保留明确的建单要求。仅在原任务单明确授权且新单发布并回贴链接成功后关闭原任务单。只要结果时不建单、不关单。如明确要求后续规格 PR，只记录待授权的交付目标，不指定执行者。 A catalog ID or unique program name is enough. The source repository need not contain that program. Use default coverage if unspecified. Ask which program only if the target is unclear. Return real commands, outputs, exit codes, candidate requirements and unverified cases. Do not author specification PRs or promise to execute exact prewritten probes."
   }
 }
