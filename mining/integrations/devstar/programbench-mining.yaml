@@ -25,7 +25,10 @@ agent:
     as direct observations. For file transformations prefer a documented preview
     mode with the result in the program output. If the command only exits with
     empty output, do not infer final file contents from that observation.
-    Give each direct invocation a unique numbered trailing shell comment. Never
+    Give each direct invocation a unique numbered trailing shell comment.
+    A nonzero exit is still an observation: record it, do not repeat the same
+    probe. Correct the input in a separate step if needed and use a new number.
+    Start writing the report by turn 11. Do not submit before writing it. Never
     use a pipe (`|`), redirect (`>`), `&&`, `;`, `cd`, or exit-code echo in any
     `# OBS-n` probe command (piped commands are rejected by the evidence checker).
     To test composed or multi-step workflows (such as `--ungron` or `--values`),
@@ -117,7 +120,14 @@ model:
     {% if output.exception_info %}<exception>{{ output.exception_info }}</exception>{% endif %}
     <returncode>{{ output.returncode }}</returncode>
     <output>{{ output.output[:10000] }}</output>
-    {% if n_model_calls is defined and n_model_calls >= 9 %}
+    {% if output.required_recheck is defined and output.required_recheck %}
+    <IMPORTANT>
+    A failed input has since been rewritten: {{ output.required_recheck | join(', ') }}.
+    Recheck that input now with a direct ./executable invocation and a fresh
+    OBS number. Do not start new exploration or submit the old failure as evidence
+    for the changed input. Then finish the report within the original call limit.
+    </IMPORTANT>
+    {% elif n_model_calls is defined and n_model_calls >= 9 %}
     <IMPORTANT>
     Exploration budget is exhausted. Do not run any more probes. Use the
     observations already collected to finish /workspace/requirements-mining.md.

@@ -61,6 +61,56 @@ class ReportTest(unittest.TestCase):
         checks.record("./executable /tmp/input.json # OBS-4", 0, "json = {};")
         checks.check()
 
+    def test_recheck_guidance_is_not_reference_output(self):
+        class Runner:
+            def execute(self, action):
+                failed = action["command"].endswith("# OBS-1")
+                return {"returncode": 3 if failed else 0, "output": "bad input" if failed else ""}
+
+        class Env(mining.ProbeChecks, Runner):
+            pass
+
+        env = Env()
+        env.execute({"command": "./executable /tmp/input.json # OBS-1"})
+        rewrite = env.execute({"command": "printf '{}' > /tmp/input.json"})
+        self.assertEqual(rewrite["required_recheck"], ["/tmp/input.json"])
+        self.assertEqual(rewrite["output"], "")
+        self.assertNotIn("required_recheck", env.execute({"command": "./executable /tmp/input.json # OBS-2"}))
+
+    def test_heading_feedback_identifies_only_the_incorrect_title(self):
+        text = report().replace(mining.SECTIONS[3], "关键边界与未验证范围")
+        with self.assertRaisesRegex(ValueError, "第4节.*## 4. 关键边界、限制与未验证范围") as err:
+            mining.validate_report(text, {})
+        self.assertNotIn(mining.SECTIONS[0], str(err.exception))
+
+    def test_combined_report_preflights_saved_draft_before_submit(self):
+        commands = []
+
+        class Runner:
+            def execute(self, action):
+                commands.append(action["command"])
+                return {"returncode": 0, "output": ""}
+
+        class Env(mining.ProbeChecks, Runner):
+            pass
+
+        env = Env()
+        env.execute({"command": "./executable -p cat dog /tmp/t # OBS-7"})
+        submit = "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"
+        draft = "cat >> /workspace/requirements-mining.md <<'EOF'\ntext\nEOF"
+        with patch.object(mining, "read_workspace_report") as read:
+            for extra, passed in [("\n## Appendix\nextra", False), ("", True)]:
+                commands.clear()
+                read.return_value = (report() + extra).encode()
+                action = {"command": draft + "\n" + submit}
+                result = env.execute(action)
+                self.assertEqual(result["returncode"], 0 if passed else 1)
+                self.assertEqual(commands, [draft, submit] if passed else [draft])
+                self.assertEqual(action["command"], draft + "\n" + submit)
+            commands.clear()
+            self.assertEqual(env.execute({"command": draft + "\necho injected\nEOF\n" + submit})["returncode"], 1)
+            self.assertEqual(commands, [])
+
     def test_submission_preflight_cannot_invent_or_share_evidence(self):
         commands = []
 
@@ -75,13 +125,21 @@ class ReportTest(unittest.TestCase):
         env = Env()
         submit = {"command": "echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT"}
         probe = "./executable -p cat dog /tmp/t # OBS-7"
+        for sep in ("\n", "; ", " && "):
+            combined = "printf draft > /workspace/requirements-mining.md" + sep + submit["command"]
+            refusal = env.execute({"command": combined})
+            self.assertEqual(refusal["returncode"], 1)
+            self.assertNotIn("COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT", refusal["output"])
+            self.assertEqual(commands, [])
         with patch.object(mining, "read_workspace_report") as draft:
             draft.return_value = report().encode()
             env.execute({"command": "printf x; " + probe})
             self.assertEqual(env.execute(submit)["returncode"], 1)
             self.assertEqual(commands, [])
             env.execute({"command": probe})
-            self.assertEqual(env.execute({"command": "./executable x # OBS-7"})["returncode"], -1)
+            refused = env.execute({"command": "./executable x # OBS-7"})
+            self.assertEqual(refused["returncode"], -1)
+            self.assertIn("# OBS-1 ", refused["exception_info"])
             for bad in [report().replace(TABLE, "前言\n" + TABLE),
                         report().replace("[实测 OBS-7]", "OBS-7")]:
                 draft.return_value = bad.encode()
@@ -108,7 +166,11 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(env.execute(submit)["returncode"], 1)
         env.execute({"command": "./executable b # OBS-9"})
         with patch.object(mining, "read_workspace_report", return_value=draft.encode()):
-            self.assertEqual(env.execute(submit)["returncode"], 1)
+            failure = env.execute(submit)
+            self.assertEqual(failure["returncode"], 1)
+            line = draft.count("\n", 0, draft.index("`./executable b`")) + 1
+            self.assertIn(f"正文第{line}行", failure["output"])
+            self.assertIn("同段标注对应编号：[实测 OBS-9]", failure["output"])
         with patch.object(mining, "read_workspace_report", return_value=draft.replace("OBS-7", "OBS-9").encode()):
             self.assertEqual(env.execute(submit)["returncode"], 0)
 
@@ -223,8 +285,10 @@ class ReportTest(unittest.TestCase):
                 member.size = len(data)
                 archive.addfile(member, io.BytesIO(data))
             issue = mining.issue_from_result("sample", tmp, result_only=result_only)
-            self.assertEqual(issue["title"], "sample 实测需求报告")
             expected = not result_only and mining.os.environ.get("MINING_SKIP_SPEC_HANDOFF") != "1"
+            suffix = "：请仅就已验证范围编写规格并提交评审 PR" if expected else ""
+            self.assertEqual(issue["title"], "sample 实测需求报告" + suffix)
+            self.assertEqual("不阻塞已验证部分的评审" in issue["body"], expected)
             self.assertNotIn("Spec Agent", issue["body"])
             self.assertEqual("下一步（需人工授权）：请对照仓库已有规格" in issue["body"], expected)
             if expected:

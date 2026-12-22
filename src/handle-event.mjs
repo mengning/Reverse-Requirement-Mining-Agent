@@ -250,6 +250,12 @@ export function createHandler({catalog, pipeline, signal, readIssue = requestRep
       .map(v => String(v ?? '').trim()).find(v => v.length > 0) || '';
     if (userScope) childEnv.MINING_SCOPE = userScope.slice(0, 3000);
     else if (env.MINING_SCOPE) childEnv.MINING_SCOPE = env.MINING_SCOPE;
+    // A delegation is a plan, not evidence of a requested behavior change.
+    // Preserve the original statement separately; never derive grants from it.
+    const original = chat ? body.user_input : source?.body;
+    if (typeof original === 'string' && original.trim() && original.trim() !== userScope) {
+      childEnv.MINING_ORIGINAL_REQUEST = original.trim().slice(0, 3000);
+    }
     // Only the original requester can ask for the next deliverable. The
     // mining instruction may independently forbid this agent from publishing it.
     const human = [body.user_input, source?.title, source?.body, !task && body.command]

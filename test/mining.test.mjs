@@ -754,10 +754,12 @@ test('only the human supplies option names for the next deliverable', async () =
 test('forwards scoped user instruction into childEnv.MINING_SCOPE and bounds length', async () => {
   const gron = 'tomnomnom__gron.88a6234';
   const scopes = [];
+  const originals = [];
   const handle = createHandler({catalog: [gron],
     readIssue: async () => ({number: 26, title: 'gron 测试', body: '用官方 gron 样例实测单色输出。'}),
     pipeline: async (_id, _state, _repo, options) => {
       scopes.push(options.env.MINING_SCOPE);
+      originals.push(options.env.MINING_ORIGINAL_REQUEST);
       return {number: 32, issue_url: origin + '/' + repository + '/issues/32'};
     },
   });
@@ -767,6 +769,7 @@ test('forwards scoped user instruction into childEnv.MINING_SCOPE and bounds len
     source: {type: 'issue', source_event: 'issue_comment', issue: {number: 26}}};
   await handle({...event, delivery_id: 'scope-task-1', body: {source: 'agent_command', task, issue: {number: 26}}}, opts);
   assert.equal(scopes[0].length, 3000);
+  assert.equal(originals[0], '用官方 gron 样例实测单色输出。');
   assert.ok(scopes[0].startsWith('在官方 gron 样例上重点测 --ungron。'));
 
   await handle({...event, event_id: 27, body: {command: `/mine ${gron}`}}, opts);
